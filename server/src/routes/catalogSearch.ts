@@ -408,17 +408,30 @@ function fandomWikiSlugCandidates(query: string) {
   return [...candidates].filter(Boolean).map((slug) => `${slug}.fandom.com`)
 }
 
+async function searchFandomArticles(query: string, host: string, lang: 'es' | 'en') {
+  const url = new URL(`https://${host}/api.php`)
+  url.searchParams.set('action', 'query')
+  url.searchParams.set('list', 'search')
+  url.searchParams.set('srsearch', query)
+  url.searchParams.set('format', 'json')
+  url.searchParams.set('uselang', lang)
+  const data = await fetchJson(url.toString())
+  const search = data as { query: { search: { pageid: number; title: string }[] } }
+  return (search.query?.search ?? []).map((p) => p.title) ?? []
+}
+
 async function validateFandomWiki(
   host: string,
   categoryTitle?: string,
   requestedSeries?: string,
+  lang: 'es' | 'en' = 'es',
 ): Promise<FandomWikiCandidate> {
-  const url = new URL(`https://${host}/es/api.php`)
+  const url = new URL(`https://${host}/${lang}/api.php`)
   url.searchParams.set('action', 'query')
   url.searchParams.set('meta', 'siteinfo')
   url.searchParams.set('siprop', 'general')
   url.searchParams.set('format', 'json')
-  url.searchParams.set('uselang', 'es')
+  url.searchParams.set('uselang', lang)
   const siteInfo = fandomSiteInfoSchema.parse(await fetchJson(url.toString())).query.general
   const name = siteInfo.sitename?.trim() || fandomSeriesName(host)
   return {
@@ -426,7 +439,7 @@ async function validateFandomWiki(
     host,
     name,
     series: requestedSeries?.trim() || name,
-    sourceUrl: `https://${host}/es/`,
+    sourceUrl: `https://${host}/${lang}/`,
     ...(categoryTitle ? { categoryTitle } : {}),
   }
 }
@@ -441,12 +454,19 @@ async function resolveFandomWikis(query: string, wikiInput?: string): Promise<Fa
   const hosts = wikiPrefix
     ? [normalizeFandomHost(wikiPrefix)]
     : fandomWikiSlugCandidates(query)
+
   const candidates = await Promise.all(hosts.map(async (host) => {
-    try {
-      return await validateFandomWiki(host, undefined, query)
-    } catch {
-      return null
+    // First try Spanish
+    const spanishTitles = await searchFandomArticles(query, host, 'es')
+    if (spanishTitles.length > 0) {
+      return await validateFandomWiki(host, undefined, query, 'es')
     }
+    // Fallback to English
+    const englishTitles = await searchFandomArticles(query, host, 'en')
+    if (englishTitles.length > 0) {
+      return await validateFandomWiki(host, undefined, query, 'en')
+    }
+    return null
   }))
   const matches = candidates.filter((candidate): candidate is FandomWikiCandidate => candidate !== null)
   return matches
