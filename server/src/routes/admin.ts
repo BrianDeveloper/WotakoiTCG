@@ -118,8 +118,8 @@ const bannerInputSchema = z
     cost_tickets: z.number().int().min(1).max(100),
     daily_pull_limit: z.number().int().min(1).max(10),
     rates: bannerRatesSchema,
-    featured_card_ids: z.array(z.string().uuid()).max(100),
-    pool_card_ids: z.array(z.string().uuid()).max(100),
+    featured_card_ids: z.array(z.string().uuid()).max(200),
+    pool_card_ids: z.array(z.string().uuid()).max(2000),
   })
   .superRefine((value, context) => {
     if (
@@ -139,6 +139,32 @@ const bannerInputSchema = z
       context.addIssue({ code: 'custom', message: 'A selected pool must contain at least one card.', path: ['pool_card_ids'] })
     }
   })
+
+const questEventSchema = z.enum(['daily_gift', 'ticket_drop', 'banner_pull', 'minigame'])
+
+const questInputSchema = z.object({
+  quest_code: z.string().trim().regex(/^[a-z0-9_]{2,60}$/, 'Usa minúsculas, números y guiones bajos.'),
+  title: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(300).default(''),
+  event_type: questEventSchema,
+  target: z.number().int().min(1).max(100),
+  reward_tickets: z.number().int().min(0).max(100),
+  reward_coins: z.number().int().min(0).max(100_000),
+  is_active: z.boolean().default(true),
+}).refine(
+  (quest) => quest.reward_tickets > 0 || quest.reward_coins > 0,
+  'La misión debe otorgar al menos tickets o monedas.',
+)
+
+const questPatchSchema = z.object({
+  title: z.string().trim().min(1).max(80).optional(),
+  description: z.string().trim().max(300).optional(),
+  event_type: questEventSchema.optional(),
+  target: z.number().int().min(1).max(100).optional(),
+  reward_tickets: z.number().int().min(0).max(100).optional(),
+  reward_coins: z.number().int().min(0).max(100_000).optional(),
+  is_active: z.boolean().optional(),
+}).refine((value) => Object.keys(value).length > 0, 'At least one field is required.')
 
 const permanentBannerInputSchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -181,11 +207,12 @@ adminRouter.get('/advent-calendar', async (_request, response) => {
     response.status(500).json({ error: 'The advent calendar configuration is incomplete.' })
     return
   }
-  const lockedDays = new Set(claims.data.map((claim) => claim.day_of_month))
+  const claimedDays = new Set(claims.data.map((claim) => claim.day_of_month))
   response.json({
     days: rewards.data.map((day) => ({
       ...day,
-      reward_locked: lockedDays.has(day.day_of_month),
+      reward_locked: false,
+      has_claims: claimedDays.has(day.day_of_month),
     })),
   })
 })
@@ -210,7 +237,7 @@ adminRouter.put('/advent-calendar', async (request, response) => {
     response.status(500).json({ error: 'Unable to validate reward edit permissions.' })
     return
   }
-  const lockedDays = new Set(claims.map((claim) => claim.day_of_month))
+  const claimedDays = new Set(claims.map((claim) => claim.day_of_month))
 
   const { data, error } = await supabaseAdmin
     .from('advent_calendar_rewards')
@@ -218,12 +245,6 @@ adminRouter.put('/advent-calendar', async (request, response) => {
     .select('day_of_month, reward_tickets, reward_coins, background_url')
 
   if (error) {
-    if (error.code === 'P0001') {
-      response.status(409).json({
-        error: 'No se pueden cambiar los premios de un día después de que ya fue reclamado este año.',
-      })
-      return
-    }
     console.error('Unable to save advent calendar configuration.', error)
     response.status(500).json({ error: 'Unable to save the advent calendar configuration.' })
     return
@@ -236,24 +257,138 @@ adminRouter.put('/advent-calendar', async (request, response) => {
   response.json({
     days: data.map((day) => ({
       ...day,
-      reward_locked: lockedDays.has(day.day_of_month),
+      reward_locked: false,
+      has_claims: claimedDays.has(day.day_of_month),
     })),
   })
 })
 
-adminRouter.get('/cards', async (_request, response) => {
+adminRouter.get('/quests', async (_request, response) => {
   const { data, error } = await supabaseAdmin
-    .from('cards')
-    .select('id, slug, name, series_name, description, image_url, rarity, is_active, is_untradeable, created_at')
-    .order('created_at', { ascending: false })
-    .limit(100)
+    .from('daily_quests')
+    .select('id, quest_code, title, description, event_type, target, reward_tickets, reward_coins, is_active, created_at')
+    .order('created_at', { ascending: true })
 
   if (error) {
-    console.error('Unable to load admin card catalog.', error)
-    response.status(500).json({ error: 'Unable to load cards.' })
+    console.error('Unable to load daily quests.', error)
+    response.status(500).json({ error: 'No se pudieron cargar las misiones diarias.' })
     return
   }
-  response.json({ cards: data })
+  response.json({ quests: data ?? [] })
+})
+
+adminRouter.post('/quests', async (request, response) => {
+  const parsed = questInputSchema.safeParse(request.body)
+  if (!parsed.success) {
+    response.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Datos de misión inválidos.' })
+    return
+  }
+  const { data, error } = await supabaseAdmin
+    .from('daily_quests')
+    .insert(parsed.data)
+    .select('id, quest_code, title, description, event_type, target, reward_tickets, reward_coins, is_active, created_at')
+    .single()
+
+  if (error) {
+    if (error.code === '23505') {
+      response.status(409).json({ error: 'Ya existe una misión con ese código.' })
+      return
+    }
+    console.error('Unable to create daily quest.', error)
+    response.status(400).json({ error: 'No se pudo crear la misión diaria.' })
+    return
+  }
+  response.status(201).json({ quest: data })
+})
+
+adminRouter.patch('/quests/:id', async (request, response) => {
+  const id = z.string().uuid().safeParse(request.params.id)
+  const parsed = questPatchSchema.safeParse(request.body)
+  if (!id.success || !parsed.success) {
+    response.status(400).json({ error: 'Actualización de misión inválida.' })
+    return
+  }
+
+  const { data: existing, error: fetchError } = await supabaseAdmin
+    .from('daily_quests')
+    .select('reward_tickets, reward_coins')
+    .eq('id', id.data)
+    .maybeSingle()
+  if (fetchError) {
+    console.error('Unable to verify daily quest.', fetchError)
+    response.status(500).json({ error: 'No se pudo verificar la misión.' })
+    return
+  }
+  if (!existing) {
+    response.status(404).json({ error: 'Misión no encontrada.' })
+    return
+  }
+  const nextTickets = parsed.data.reward_tickets ?? existing.reward_tickets
+  const nextCoins = parsed.data.reward_coins ?? existing.reward_coins
+  if (nextTickets <= 0 && nextCoins <= 0) {
+    response.status(400).json({ error: 'La misión debe otorgar al menos tickets o monedas.' })
+    return
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('daily_quests')
+    .update(parsed.data)
+    .eq('id', id.data)
+    .select('id, quest_code, title, description, event_type, target, reward_tickets, reward_coins, is_active, created_at')
+    .single()
+
+  if (error) {
+    console.error('Unable to update daily quest.', error)
+    response.status(400).json({ error: 'No se pudo actualizar la misión diaria.' })
+    return
+  }
+  response.json({ quest: data })
+})
+
+adminRouter.delete('/quests/:id', async (request, response) => {
+  const id = z.string().uuid().safeParse(request.params.id)
+  if (!id.success) {
+    response.status(400).json({ error: 'ID de misión inválido.' })
+    return
+  }
+  const { data, error } = await supabaseAdmin
+    .from('daily_quests')
+    .delete()
+    .eq('id', id.data)
+    .select('id')
+    .maybeSingle()
+
+  if (error) {
+    console.error('Unable to delete daily quest.', error)
+    response.status(409).json({ error: 'No se pudo eliminar la misión diaria.' })
+    return
+  }
+  if (!data) {
+    response.status(404).json({ error: 'Misión no encontrada.' })
+    return
+  }
+  response.json({ deleted: true })
+})
+
+adminRouter.get('/cards', async (_request, response) => {
+  const cards = []
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabaseAdmin
+      .from('cards')
+      .select('id, slug, name, series_name, description, image_url, rarity, is_active, is_untradeable, created_at')
+      .order('created_at', { ascending: false })
+      .range(offset, offset + 999)
+
+    if (error) {
+      console.error('Unable to load admin card catalog.', error)
+      response.status(500).json({ error: 'Unable to load cards.' })
+      return
+    }
+
+    cards.push(...data)
+    if (data.length < 1000) break
+  }
+  response.json({ cards })
 })
 
 adminRouter.get('/cards/slugs', async (_request, response) => {

@@ -19,7 +19,6 @@ const sessionSchema = z.object({
   sessionId: z.string().uuid(),
   publicState: z.record(z.string(), z.unknown()),
   state: z.record(z.string(), z.unknown()),
-  isPractice: z.boolean(),
   expiresAt: z.string(),
   serverNow: z.string(),
 })
@@ -301,20 +300,16 @@ minigamesRouter.get('/minigames/search', async (request, response) => {
 
 minigamesRouter.post('/minigames/:gameCode/start', async (request, response) => {
   const gameCode = gameCodeSchema.safeParse(request.params.gameCode)
-  const body = z.object({ practice: z.boolean().default(false) }).strict().safeParse(request.body ?? {})
+  const body = z.object({}).strict().safeParse(request.body ?? {})
   if (!gameCode.success || !body.success) {
     response.status(400).json({ error: 'Invalid minigame request.' })
-    return
-  }
-  if (body.data.practice && gameCode.data !== 'guess_character') {
-    response.status(400).json({ error: 'Practice mode is only available for Guess the Character.' })
     return
   }
 
   let publicPayload: Record<string, unknown>
   let solution: Record<string, unknown>
   if (gameCode.data === 'guess_character') {
-    const sampled = await sampleCards(1, 'guess_character', !body.data.practice)
+    const sampled = await sampleCards(1, 'guess_character', true)
     if (sampled.error) {
       console.error('Unable to sample a card for Guess the Character.', sampled.error)
       response.status(500).json({ error: 'Unable to prepare the character challenge.' })
@@ -375,7 +370,7 @@ minigamesRouter.post('/minigames/:gameCode/start', async (request, response) => 
   const { data, error } = await supabaseAdmin.rpc('start_minigame_session', {
     p_user_id: response.locals.userId,
     p_game_code: gameCode.data,
-    p_is_practice: body.data.practice,
+    p_is_practice: false,
     p_public_payload: publicPayload,
     p_solution: solution,
   })
