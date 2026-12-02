@@ -1,0 +1,364 @@
+import { Router } from 'express'
+import { z } from 'zod'
+import { requireAdmin } from '../middleware/requireAdmin.js'
+import { supabaseAdmin } from '../lib/supabaseAdmin.js'
+
+const raritySchema = z.enum(['common', 'rare', 'epic', 'legendary', 'mythic'])
+const httpsUrlSchema = z
+  .string()
+  .url()
+  .refine((value) => /^https:\/\//i.test(value), 'Image URLs must use HTTPS.')
+
+const cardInputSchema = z.object({
+  slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  name: z.string().trim().min(1).max(100),
+  series_name: z.string().trim().min(1).max(120),
+  description: z.string().max(2000).default(''),
+  image_url: httpsUrlSchema.nullable().default(null),
+  rarity: raritySchema,
+  is_active: z.boolean().default(true),
+  is_untradeable: z.boolean().default(false),
+})
+
+const cardBatchSchema = z.object({
+  cards: z.array(cardInputSchema).min(1).max(200).superRefine((cards, context) => {
+    const seen = new Set<string>()
+    cards.forEach((card, index) => {
+      if (seen.has(card.slug)) {
+        context.addIssue({
+          code: 'custom',
+          message: `Duplicate slug: ${card.slug}`,
+          path: [index, 'slug'],
+        })
+      }
+      seen.add(card.slug)
+    })
+  }),
+})
+
+const cardPatchSchema = cardInputSchema
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, 'At least one field is required.')
+
+const bannerRateSchema = z.object({
+  rarity: raritySchema,
+  rate: z.number().min(0).max(1),
+})
+
+const bannerRatesSchema = z
+  .array(bannerRateSchema)
+  .max(5)
+  .superRefine((rates, context) => {
+    const rarities = rates.map((item) => item.rarity)
+    if (new Set(rarities).size !== rarities.length) {
+      context.addIssue({ code: 'custom', message: 'Each rarity can only have one rate.' })
+    }
+    if (!rates.some((item) => item.rate > 0)) {
+      context.addIssue({ code: 'custom', message: 'At least one rarity rate must be positive.' })
+    }
+  })
+
+const bannerInputSchema = z
+  .object({
+    slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    name: z.string().trim().min(1).max(100),
+    description: z.string().max(1000).default(''),
+    background_url: httpsUrlSchema.nullable().default(null),
+    pool_mode: z.enum(['dynamic', 'selected']),
+    is_active: z.boolean(),
+    starts_at: z.string().refine((value) => !Number.isNaN(Date.parse(value))).nullable(),
+    ends_at: z.string().refine((value) => !Number.isNaN(Date.parse(value))).nullable(),
+    cost_tickets: z.number().int().min(1).max(100),
+    daily_pull_limit: z.number().int().min(1).max(10),
+    rates: bannerRatesSchema,
+    featured_card_ids: z.array(z.string().uuid()).max(100),
+    pool_card_ids: z.array(z.string().uuid()).max(100),
+  })
+  .superRefine((value, context) => {
+    if (
+      value.starts_at &&
+      value.ends_at &&
+      Date.parse(value.ends_at) <= Date.parse(value.starts_at)
+    ) {
+      context.addIssue({ code: 'custom', message: 'End date must be after start date.', path: ['ends_at'] })
+    }
+    if (new Set(value.featured_card_ids).size !== value.featured_card_ids.length) {
+      context.addIssue({ code: 'custom', message: 'Featured cards cannot repeat.', path: ['featured_card_ids'] })
+    }
+    if (new Set(value.pool_card_ids).size !== value.pool_card_ids.length) {
+      context.addIssue({ code: 'custom', message: 'Pool cards cannot repeat.', path: ['pool_card_ids'] })
+    }
+    if (value.pool_mode === 'selected' && value.pool_card_ids.length === 0) {
+      context.addIssue({ code: 'custom', message: 'A selected pool must contain at least one card.', path: ['pool_card_ids'] })
+    }
+  })
+
+export const adminRouter = Router()
+
+adminRouter.use(requireAdmin)
+
+adminRouter.get('/me', (_request, response) => {
+  response.json({ isAdmin: true })
+})
+
+adminRouter.get('/cards', async (_request, response) => {
+  const { data, error } = await supabaseAdmin
+    .from('cards')
+    .select('id, slug, name, series_name, description, image_url, rarity, is_active, is_untradeable, created_at')
+    .order('created_at', { ascending: false })
+    .limit(100)
+
+  if (error) {
+    console.error('Unable to load admin card catalog.', error)
+    response.status(500).json({ error: 'Unable to load cards.' })
+    return
+  }
+  response.json({ cards: data })
+})
+
+adminRouter.get('/cards/slugs', async (_request, response) => {
+  const slugs: string[] = []
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabaseAdmin
+      .from('cards')
+      .select('slug')
+      .order('slug', { ascending: true })
+      .range(offset, offset + 999)
+
+    if (error) {
+      console.error('Unable to load card slugs for catalog import.', error)
+      response.status(500).json({ error: 'Unable to load existing card slugs.' })
+      return
+    }
+
+    slugs.push(...data.map((card) => card.slug))
+    if (data.length < 1000) break
+  }
+  response.json({ slugs })
+})
+
+adminRouter.post('/cards', async (request, response) => {
+  const parsed = cardInputSchema.safeParse(request.body)
+  if (!parsed.success) {
+    response.status(400).json({ error: 'Invalid card data.', details: parsed.error.flatten() })
+    return
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('cards')
+    .insert(parsed.data)
+    .select()
+    .single()
+
+  if (error) {
+    console.error('Unable to create card.', error)
+    response.status(400).json({ error: 'Unable to create card. Check the slug and card fields.' })
+    return
+  }
+  response.status(201).json({ card: data })
+})
+
+adminRouter.post('/cards/batch', async (request, response) => {
+  const parsed = cardBatchSchema.safeParse(request.body)
+  if (!parsed.success) {
+    response.status(400).json({ error: 'Invalid card batch.', details: parsed.error.flatten() })
+    return
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('cards')
+    .upsert(parsed.data.cards, { onConflict: 'slug', ignoreDuplicates: true })
+    .select('id, slug, name, series_name, description, image_url, rarity, is_active, is_untradeable, created_at')
+
+  if (error) {
+    console.error('Unable to import card batch.', error)
+    response.status(400).json({ error: 'Unable to import this card batch. Check the card fields.' })
+    return
+  }
+  response.status(201).json({
+    inserted: data.length,
+    skipped: parsed.data.cards.length - data.length,
+  })
+})
+
+adminRouter.patch('/cards/:id', async (request, response) => {
+  const id = z.string().uuid().safeParse(request.params.id)
+  const parsed = cardPatchSchema.safeParse(request.body)
+  if (!id.success || !parsed.success) {
+    response.status(400).json({ error: 'Invalid card update.' })
+    return
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('cards')
+    .update(parsed.data)
+    .eq('id', id.data)
+    .select()
+    .maybeSingle()
+
+  if (error) {
+    console.error('Unable to update card.', error)
+    response.status(400).json({ error: 'Unable to update card.' })
+    return
+  }
+  if (!data) {
+    response.status(404).json({ error: 'Card not found.' })
+    return
+  }
+  response.json({ card: data })
+})
+
+adminRouter.delete('/cards/:id', async (request, response) => {
+  const id = z.string().uuid().safeParse(request.params.id)
+  if (!id.success) {
+    response.status(400).json({ error: 'Invalid card ID.' })
+    return
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('cards')
+    .delete()
+    .eq('id', id.data)
+    .select('id')
+    .maybeSingle()
+
+  if (error) {
+    console.error('Unable to delete card.', error)
+    response.status(409).json({
+      error: 'This card cannot be deleted while it is referenced by a collection or transaction.',
+    })
+    return
+  }
+  if (!data) {
+    response.status(404).json({ error: 'Card not found.' })
+    return
+  }
+  response.json({ deleted: true })
+})
+
+adminRouter.get('/banners', async (_request, response) => {
+  const { data, error } = await supabaseAdmin
+    .from('banners')
+    .select(
+      'id, slug, name, description, background_url, pool_mode, is_active, starts_at, ends_at, cost_tickets, daily_pull_limit, banner_rates(rarity, rate), banner_pool_cards(card_id), banner_featured_cards(card_id, display_order)',
+    )
+    .eq('kind', 'limited')
+    .order('created_at', { ascending: false })
+
+  if (error) {
+    console.error('Unable to load admin banners.', error)
+    response.status(500).json({ error: 'Unable to load limited banners.' })
+    return
+  }
+  response.json({ banners: data })
+})
+
+adminRouter.get('/banners/permanent/rates', async (_request, response) => {
+  const { data: banner, error: bannerError } = await supabaseAdmin
+    .from('banners')
+    .select('id')
+    .eq('kind', 'permanent')
+    .maybeSingle()
+  if (bannerError) {
+    console.error('Unable to load permanent banner.', bannerError)
+    response.status(500).json({ error: 'Unable to load the permanent banner.' })
+    return
+  }
+  if (!banner) {
+    response.status(404).json({ error: 'Permanent banner not found.' })
+    return
+  }
+  const { data, error } = await supabaseAdmin
+    .from('banner_rates')
+    .select('rarity, rate')
+    .eq('banner_id', banner.id)
+  if (error) {
+    console.error('Unable to load permanent banner rates.', error)
+    response.status(500).json({ error: 'Unable to load permanent banner rates.' })
+    return
+  }
+  response.json({ rates: data })
+})
+
+adminRouter.put('/banners/permanent/rates', async (request, response) => {
+  const parsed = z.object({ rates: bannerRatesSchema }).safeParse(request.body)
+  if (!parsed.success) {
+    response.status(400).json({ error: 'Invalid banner rates.', details: parsed.error.flatten() })
+    return
+  }
+  const { error } = await supabaseAdmin.rpc('admin_save_permanent_banner_rates', {
+    p_rates: parsed.data.rates,
+  })
+  if (error) {
+    if (error.code === 'P0001') {
+      response.status(400).json({ error: error.message })
+      return
+    }
+    console.error('Unable to save permanent banner rates.', error)
+    response.status(500).json({ error: 'Unable to save permanent banner rates.' })
+    return
+  }
+  response.json({ saved: true })
+})
+
+async function saveLimitedBanner(
+  bannerId: string | null,
+  request: Parameters<import('express').RequestHandler>[0],
+  response: Parameters<import('express').RequestHandler>[1],
+) {
+  const parsed = bannerInputSchema.safeParse(request.body)
+  if (!parsed.success) {
+    response.status(400).json({ error: 'Invalid banner data.', details: parsed.error.flatten() })
+    return
+  }
+
+  const banner = parsed.data
+  const { data, error } = await supabaseAdmin.rpc('admin_save_limited_banner', {
+    p_banner_id: bannerId,
+    p_slug: banner.slug,
+    p_name: banner.name,
+    p_description: banner.description,
+    p_background_url: banner.background_url,
+    p_pool_mode: banner.pool_mode,
+    p_is_active: banner.is_active,
+    p_starts_at: banner.starts_at,
+    p_ends_at: banner.ends_at,
+    p_cost_tickets: banner.cost_tickets,
+    p_daily_pull_limit: banner.daily_pull_limit,
+    p_rates: banner.rates,
+    p_featured_card_ids: banner.featured_card_ids,
+    p_pool_card_ids: banner.pool_card_ids,
+  })
+
+  if (error) {
+    if (error.code === 'P0001') {
+      response.status(400).json({ error: error.message })
+      return
+    }
+    if (error.code === '23505') {
+      response.status(409).json({ error: 'A banner with this slug already exists.' })
+      return
+    }
+    if (error.code === '23503' || error.code === '23514') {
+      response.status(400).json({ error: 'Banner configuration references invalid cards or values.' })
+      return
+    }
+    console.error('Unable to save limited banner.', error)
+    response.status(500).json({ error: 'Unable to save the limited banner.' })
+    return
+  }
+  response.status(bannerId ? 200 : 201).json({ bannerId: data })
+}
+
+adminRouter.post('/banners', async (request, response) => {
+  await saveLimitedBanner(null, request, response)
+})
+
+adminRouter.patch('/banners/:id', async (request, response) => {
+  const bannerId = z.string().uuid().safeParse(request.params.id)
+  if (!bannerId.success) {
+    response.status(400).json({ error: 'Invalid banner ID.' })
+    return
+  }
+  await saveLimitedBanner(bannerId.data, request, response)
+})

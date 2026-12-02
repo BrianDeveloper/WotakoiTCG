@@ -1,0 +1,354 @@
+import { Router } from 'express'
+import { z } from 'zod'
+import { requireUser } from '../middleware/requireUser.js'
+import { supabaseAdmin } from '../lib/supabaseAdmin.js'
+
+const slugSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+const rarityOrder = ['mythic', 'legendary', 'epic', 'rare', 'common']
+
+function getDropStatus(data: unknown) {
+  const row = Array.isArray(data) ? data[0] : data
+  if (!row || typeof row !== 'object') {
+    throw new Error('Ticket regeneration status is unavailable.')
+  }
+  const status = row as { pending_tickets?: unknown; seconds_to_next?: unknown }
+  if (
+    typeof status.pending_tickets !== 'number' ||
+    typeof status.seconds_to_next !== 'number'
+  ) {
+    throw new Error('Ticket regeneration status is invalid.')
+  }
+  return {
+    pendingTickets: status.pending_tickets,
+    secondsToNext: status.seconds_to_next,
+  }
+}
+
+export const homeRouter = Router()
+
+homeRouter.get('/home', requireUser, async (_request, response) => {
+  const userId: string = response.locals.userId
+  const now = new Date()
+  const today = now.toISOString().slice(0, 10)
+  const resetAt = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
+  ).toISOString()
+
+  const [dropStatus, ensuredQuests] = await Promise.all([
+    supabaseAdmin.rpc('refresh_ticket_regeneration', { p_user_id: userId }),
+    supabaseAdmin.rpc('ensure_user_daily_quests', { p_user_id: userId }),
+  ])
+  if (dropStatus.error || ensuredQuests.error) {
+    console.error('Unable to prepare home dashboard state.', dropStatus.error ?? ensuredQuests.error)
+    response.status(500).json({ error: 'Unable to load home dashboard state.' })
+    return
+  }
+
+  const [
+    wallet,
+    dailyGift,
+    banners,
+    rates,
+    featured,
+    poolMemberships,
+    cards,
+    activeCardCount,
+    quests,
+    progress,
+    pulls,
+  ] = await Promise.all([
+    supabaseAdmin.from('wallets').select('tickets, coins, event_tokens').eq('user_id', userId).maybeSingle(),
+    supabaseAdmin
+      .from('ticket_claims')
+      .select('claimed_at, tickets_granted')
+      .eq('user_id', userId)
+      .eq('claim_type', 'daily_gift')
+      .order('claimed_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('banners')
+      .select('id, slug, name, kind, description, background_url, pool_mode, cost_tickets, daily_pull_limit, starts_at, ends_at')
+      .eq('is_active', true)
+      .or(`starts_at.is.null,starts_at.lte.${now.toISOString()}`)
+      .or(`ends_at.is.null,ends_at.gt.${now.toISOString()}`)
+      .order('kind'),
+    supabaseAdmin.from('banner_rates').select('banner_id, rarity, rate'),
+    supabaseAdmin
+      .from('banner_featured_cards')
+      .select('banner_id, display_order, card:cards(id, name, series_name, rarity, image_url, is_untradeable, is_active)')
+      .order('display_order'),
+    supabaseAdmin.from('banner_pool_cards').select('banner_id, card_id'),
+    supabaseAdmin
+      .from('cards')
+      .select('id, name, series_name, rarity, image_url, is_untradeable, is_active')
+      .eq('is_active', true)
+      .order('created_at', { ascending: false })
+      .limit(500),
+    supabaseAdmin
+      .from('cards')
+      .select('id', { count: 'exact', head: true })
+      .eq('is_active', true),
+    supabaseAdmin.from('daily_quests').select('id, quest_code, title, description, event_type, target, reward_tickets, reward_coins').eq('is_active', true),
+    supabaseAdmin
+      .from('user_daily_quests')
+      .select('quest_id, progress, is_claimed, completed_at, claimed_at')
+      .eq('user_id', userId)
+      .eq('quest_day', today),
+    supabaseAdmin
+      .from('banner_pulls')
+      .select('banner_id')
+      .eq('user_id', userId)
+      .eq('pull_day', today),
+  ])
+
+  const queryErrors = [
+    wallet.error,
+    dailyGift.error,
+    banners.error,
+    rates.error,
+    featured.error,
+    poolMemberships.error,
+    cards.error,
+    activeCardCount.error,
+    quests.error,
+    progress.error,
+    pulls.error,
+  ].filter(Boolean)
+
+  if (queryErrors.length > 0) {
+    console.error('Unable to build home dashboard data.', queryErrors)
+    response.status(500).json({ error: 'Unable to load the home dashboard.' })
+    return
+  }
+  if (!wallet.data) {
+    response.status(404).json({ error: 'Wallet not found for this account.' })
+    return
+  }
+
+  let drop: ReturnType<typeof getDropStatus>
+  try {
+    drop = getDropStatus(dropStatus.data)
+  } catch (error) {
+    console.error('Invalid ticket regeneration status.', error)
+    response.status(500).json({ error: 'Unable to load ticket regeneration status.' })
+    return
+  }
+  const lastDailyClaim = dailyGift.data?.claimed_at
+    ? new Date(dailyGift.data.claimed_at).getTime()
+    : null
+  const dailyGiftSecondsRemaining =
+    lastDailyClaim === null
+      ? 0
+      : Math.max(0, Math.ceil((lastDailyClaim + 24 * 60 * 60 * 1000 - now.getTime()) / 1000))
+  const cardRows = cards.data ?? []
+  const activeCardsTotal = activeCardCount.count ?? cardRows.length
+  const featureRows = featured.data ?? []
+  const rateRows = rates.data ?? []
+  const poolRows = poolMemberships.data ?? []
+  const pullRows = pulls.data ?? []
+  const pullCount = pullRows.length
+
+  const bannerResults = (banners.data ?? []).map((banner) => {
+    const featuredCards = featureRows.flatMap((entry) => {
+      if (entry.banner_id !== banner.id) return []
+      const card = Array.isArray(entry.card) ? entry.card[0] : entry.card
+      return card?.is_active ? [card] : []
+    })
+
+    const displayedCards =
+      featuredCards.length > 0
+        ? featuredCards
+        : banner.kind === 'permanent'
+          ? [...cardRows]
+              .sort(
+                (left, right) =>
+                  rarityOrder.indexOf(left.rarity) - rarityOrder.indexOf(right.rarity),
+              )
+              .slice(0, 4)
+          : []
+
+    return {
+      ...banner,
+      rates: rateRows
+        .filter((rate) => rate.banner_id === banner.id)
+        .map(({ rarity, rate }) => ({ rarity, rate })),
+      featuredCards: displayedCards,
+      poolCardCount:
+        banner.kind === 'permanent' || banner.pool_mode === 'dynamic'
+          ? activeCardsTotal
+          : poolRows.filter((pool) => pool.banner_id === banner.id).length,
+      pullsRemaining: Math.max(
+        0,
+        Math.min(
+          10 - pullCount,
+          banner.daily_pull_limit -
+            pullRows.filter((pull) => pull.banner_id === banner.id).length,
+        ),
+      ),
+    }
+  })
+
+  const progressByQuest = new Map(
+    (progress.data ?? []).map((entry) => [entry.quest_id, entry]),
+  )
+
+  response.json({
+    wallet: wallet.data,
+    drop,
+    dailyGift: {
+      tickets: 10,
+      secondsRemaining: dailyGiftSecondsRemaining,
+      claimedAt: dailyGift.data?.claimed_at ?? null,
+    },
+    pullsToday: pullCount,
+    pullLimit: 10,
+    banners: bannerResults,
+    quests: (quests.data ?? []).map((quest) => {
+      const state = progressByQuest.get(quest.id)
+      return {
+        ...quest,
+        progress: state?.progress ?? 0,
+        isClaimed: state?.is_claimed ?? false,
+        completedAt: state?.completed_at ?? null,
+        claimedAt: state?.claimed_at ?? null,
+      }
+    }),
+    questResetAt: resetAt,
+  })
+})
+
+homeRouter.get('/banners/:slug/pool', requireUser, async (request, response) => {
+  const slug = slugSchema.safeParse(request.params.slug)
+  if (!slug.success) {
+    response.status(400).json({ error: 'Invalid banner slug.' })
+    return
+  }
+
+  const { data: banner, error: bannerError } = await supabaseAdmin
+    .from('banners')
+    .select('id, slug, name, kind, pool_mode')
+    .eq('slug', slug.data)
+    .eq('is_active', true)
+    .maybeSingle()
+  if (bannerError) {
+    console.error('Unable to load banner pool.', bannerError)
+    response.status(500).json({ error: 'Unable to load the banner pool.' })
+    return
+  }
+  if (!banner) {
+    response.status(404).json({ error: 'Banner not found.' })
+    return
+  }
+
+  const [rates, selectedCards] = await Promise.all([
+    supabaseAdmin.from('banner_rates').select('rarity, rate').eq('banner_id', banner.id),
+    supabaseAdmin.from('banner_pool_cards').select('card_id').eq('banner_id', banner.id),
+  ])
+  if (rates.error || selectedCards.error) {
+    console.error('Unable to load banner pool details.', rates.error ?? selectedCards.error)
+    response.status(500).json({ error: 'Unable to load the banner pool.' })
+    return
+  }
+
+  const isDynamic = banner.kind === 'permanent' || banner.pool_mode === 'dynamic'
+  const poolIds = (selectedCards.data ?? []).map((entry) => entry.card_id)
+  const cardQuery = supabaseAdmin
+    .from('cards')
+    .select('id, name, series_name, rarity, image_url, is_untradeable', { count: 'exact' })
+    .eq('is_active', true)
+  const result = isDynamic
+    ? await cardQuery.order('rarity').order('name').limit(500)
+    : poolIds.length > 0
+      ? await cardQuery.in('id', poolIds).order('rarity').order('name')
+      : { data: [], error: null, count: 0 }
+
+  if (result.error) {
+    console.error('Unable to load cards for banner pool.', result.error)
+    response.status(500).json({ error: 'Unable to load banner cards.' })
+    return
+  }
+  response.json({
+    banner,
+    rates: rates.data ?? [],
+    cards: result.data ?? [],
+    poolCardCount: result.count ?? result.data?.length ?? 0,
+  })
+})
+
+function respondWithRpcError(
+  response: Parameters<import('express').RequestHandler>[1],
+  operation: string,
+  error: { code?: string; message: string },
+) {
+  if (error.code === 'P0001') {
+    response.status(409).json({ error: error.message })
+    return
+  }
+  console.error(`${operation} failed.`, error)
+  response.status(500).json({ error: 'The operation could not be completed.' })
+}
+
+homeRouter.post('/tickets/drop/claim', requireUser, async (_request, response) => {
+  const userId: string = response.locals.userId
+  const { data, error } = await supabaseAdmin.rpc('claim_drop_tickets', {
+    p_user_id: userId,
+  })
+  if (error) {
+    respondWithRpcError(response, 'Ticket drop claim', error)
+    return
+  }
+  response.json({ ticketsGranted: data })
+})
+
+homeRouter.post('/tickets/daily/claim', requireUser, async (_request, response) => {
+  const userId: string = response.locals.userId
+  const { data, error } = await supabaseAdmin.rpc('claim_daily_gift', {
+    p_user_id: userId,
+  })
+  if (error) {
+    respondWithRpcError(response, 'Daily gift claim', error)
+    return
+  }
+  response.json({ ticketsGranted: data })
+})
+
+homeRouter.post('/quests/:id/claim', requireUser, async (request, response) => {
+  const questId = z.string().uuid().safeParse(request.params.id)
+  if (!questId.success) {
+    response.status(400).json({ error: 'Invalid quest ID.' })
+    return
+  }
+
+  const userId: string = response.locals.userId
+  const { data, error } = await supabaseAdmin.rpc('claim_daily_quest', {
+    p_user_id: userId,
+    p_quest_id: questId.data,
+  })
+  if (error) {
+    respondWithRpcError(response, 'Daily quest claim', error)
+    return
+  }
+  const reward = Array.isArray(data) ? data[0] : data
+  response.json({ reward })
+})
+
+homeRouter.post('/banners/:slug/pull', requireUser, async (request, response) => {
+  const slug = slugSchema.safeParse(request.params.slug)
+  if (!slug.success) {
+    response.status(400).json({ error: 'Invalid banner slug.' })
+    return
+  }
+
+  const userId: string = response.locals.userId
+  const { data, error } = await supabaseAdmin.rpc('pull_banner', {
+    p_user_id: userId,
+    p_banner_slug: slug.data,
+  })
+  if (error) {
+    respondWithRpcError(response, 'Banner pull', error)
+    return
+  }
+  const pull = Array.isArray(data) ? data[0] : data
+  response.status(201).json({ pull })
+})
