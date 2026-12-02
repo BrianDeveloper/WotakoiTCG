@@ -296,10 +296,6 @@ export function HomePage() {
             Inicio
           </h1>
         </div>
-        <span className="inline-flex items-center gap-2 border-2 border-black bg-panel px-3 py-2 text-xs font-bold text-muted shadow-[0_3px_0_#000]">
-          <Ticket aria-hidden="true" className="h-4 w-4 text-amber-200" />
-          {data.pullsToday} / {data.pullLimit} tiradas hoy
-        </span>
       </div>
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">

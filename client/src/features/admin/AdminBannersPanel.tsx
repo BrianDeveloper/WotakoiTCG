@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { LoaderCircle, Pencil, Plus, Radio, Save } from 'lucide-react'
+import { ImagePlus, LoaderCircle, Pencil, Plus, Radio, Save, Upload } from 'lucide-react'
 import type { CardRarity } from '../../components/cards/TradingCard'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
@@ -45,6 +45,28 @@ type BannerForm = {
   pool_card_ids: string[]
 }
 
+type PermanentBannerRecord = {
+  id: string
+  slug: string
+  name: string
+  description: string
+  background_url: string | null
+  is_active: boolean
+  cost_tickets: number
+  daily_pull_limit: number
+  banner_rates: Array<{ rarity: CardRarity; rate: number | string }>
+}
+
+type PermanentBannerForm = {
+  name: string
+  description: string
+  background_url: string
+  is_active: boolean
+  cost_tickets: string
+  daily_pull_limit: string
+  rates: Record<CardRarity, string>
+}
+
 const rarityOptions: Array<{ value: CardRarity; label: string }> = [
   { value: 'common', label: 'Común' },
   { value: 'rare', label: 'Rara' },
@@ -77,6 +99,118 @@ function emptyBannerForm(): BannerForm {
     featured_card_ids: [],
     pool_card_ids: [],
   }
+}
+
+const bannerMediaBucket = 'banner-media'
+const maxBannerImageBytes = 5 * 1024 * 1024
+const bannerImageExtensions: Record<string, string> = {
+  'image/gif': 'gif',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+}
+
+function emptyPermanentForm(): PermanentBannerForm {
+  return {
+    name: '',
+    description: '',
+    background_url: '',
+    is_active: true,
+    cost_tickets: '1',
+    daily_pull_limit: '10',
+    rates: { ...defaultRates },
+  }
+}
+
+function permanentToForm(banner: PermanentBannerRecord): PermanentBannerForm {
+  const rates = { ...defaultRates }
+  for (const rate of banner.banner_rates) rates[rate.rarity] = String(rate.rate)
+  return {
+    name: banner.name,
+    description: banner.description,
+    background_url: banner.background_url ?? '',
+    is_active: banner.is_active,
+    cost_tickets: String(banner.cost_tickets),
+    daily_pull_limit: String(banner.daily_pull_limit),
+    rates,
+  }
+}
+
+function BannerBackgroundField({
+  value,
+  onChange,
+  onFile,
+  uploading,
+  disabled,
+  idPrefix,
+}: {
+  value: string
+  onChange: (value: string) => void
+  onFile: (file: File | undefined) => void
+  uploading: boolean
+  disabled: boolean
+  idPrefix: string
+}) {
+  return (
+    <div className="grid gap-2">
+      <label className="text-[10px] font-black uppercase tracking-wider text-muted" htmlFor={`${idPrefix}-background`}>
+        Imagen de fondo (URL externa)
+        <input
+          className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
+          disabled={disabled}
+          id={`${idPrefix}-background`}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder="https://..."
+          type="url"
+          value={value}
+        />
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 border-2 border-black bg-[#202638] px-3 text-[10px] font-black uppercase text-white hover:bg-[#2b3348]">
+          {uploading ? (
+            <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
+          ) : (
+            <Upload aria-hidden="true" className="h-4 w-4" />
+          )}
+          {uploading ? 'Subiendo...' : 'Subir imagen'}
+          <input
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className="sr-only"
+            disabled={disabled || uploading}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0]
+              event.currentTarget.value = ''
+              onFile(file)
+            }}
+            type="file"
+          />
+        </label>
+        {value ? (
+          <button
+            className="min-h-10 border-2 border-black bg-panel px-3 text-[10px] font-black uppercase text-muted hover:text-white"
+            disabled={disabled}
+            onClick={() => onChange('')}
+            type="button"
+          >
+            Quitar
+          </button>
+        ) : (
+          <span className="inline-flex min-h-10 items-center gap-1.5 px-2 text-[10px] font-bold text-muted">
+            <ImagePlus aria-hidden="true" className="h-4 w-4" />
+            Sin imagen
+          </span>
+        )}
+      </div>
+      {value && (
+        <div
+          aria-label="Vista previa del fondo del banner"
+          className="h-28 rounded-lg border-2 border-black bg-cover bg-center"
+          style={{ backgroundImage: `linear-gradient(#0b0d13aa,#0b0d13cc), url(${JSON.stringify(value)})` }}
+        />
+      )}
+      <p className="text-[9px] leading-4 text-muted">PNG, JPG, WEBP o GIF · máximo 5 MB · también puedes usar una URL HTTPS.</p>
+    </div>
+  )
 }
 
 function slugify(value: string) {
@@ -114,33 +248,31 @@ export function AdminBannersPanel({
 }) {
   const showToast = useToast()
   const [banners, setBanners] = useState<BannerRecord[]>([])
+  const [permanent, setPermanent] = useState<PermanentBannerRecord | null>(null)
+  const [permanentForm, setPermanentForm] = useState<PermanentBannerForm>(emptyPermanentForm)
   const [form, setForm] = useState<BannerForm>(emptyBannerForm)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [savingPermanentRates, setSavingPermanentRates] = useState(false)
-  const [permanentRates, setPermanentRates] = useState<Record<CardRarity, string>>({
-    ...defaultRates,
-  })
+  const [savingPermanent, setSavingPermanent] = useState(false)
+  const [uploadingTarget, setUploadingTarget] = useState<'permanent' | 'limited' | null>(null)
   const [error, setError] = useState('')
 
-  const loadBanners = useCallback(async () => {
+  const loadBanners = useCallback(async (resetPermanent = true) => {
     setLoading(true)
     try {
-      const [result, permanent] = await Promise.all([
+      const [result, permanentResult] = await Promise.all([
         apiRequest<{ banners: BannerRecord[] }>('/api/admin/banners', token),
-        apiRequest<{ rates: Array<{ rarity: CardRarity; rate: number | string }> }>(
-          '/api/admin/banners/permanent/rates',
-          token,
-        ),
+        apiRequest<{ banner: PermanentBannerRecord }>('/api/admin/banners/permanent', token),
       ])
       setBanners(result.banners)
-      const nextPermanentRates = { ...defaultRates }
-      for (const rate of permanent.rates) nextPermanentRates[rate.rarity] = String(rate.rate)
-      setPermanentRates(nextPermanentRates)
+      if (resetPermanent) {
+        setPermanent(permanentResult.banner)
+        setPermanentForm(permanentToForm(permanentResult.banner))
+      }
       setError('')
     } catch (loadError) {
-      console.error('Unable to load limited banners.', loadError)
+      console.error('Unable to load banners.', loadError)
       setError(loadError instanceof Error ? loadError.message : 'No se pudieron cargar los banners.')
     } finally {
       setLoading(false)
@@ -148,7 +280,7 @@ export function AdminBannersPanel({
   }, [token])
 
   useEffect(() => {
-    void Promise.resolve().then(loadBanners)
+    void Promise.resolve().then(() => loadBanners())
   }, [loadBanners])
 
   const editBanner = (banner: BannerRecord) => {
@@ -200,7 +332,7 @@ export function AdminBannersPanel({
       showToast(editingId ? 'Banner actualizado.' : 'Banner limitado creado.')
       setForm(emptyBannerForm())
       setEditingId(null)
-      await loadBanners()
+      await loadBanners(false)
     } catch (saveError) {
       console.error('Unable to save limited banner.', saveError)
       setError(saveError instanceof Error ? saveError.message : 'No se pudo guardar el banner.')
@@ -209,30 +341,81 @@ export function AdminBannersPanel({
     }
   }
 
-  const savePermanentRates = async () => {
-    setSavingPermanentRates(true)
+  const uploadBannerBackground = async (target: 'permanent' | 'limited', file: File | undefined) => {
+    if (!file) return
+    const extension = bannerImageExtensions[file.type]
+    if (!extension) {
+      showToast('Elige una imagen PNG, JPG, WEBP o GIF.')
+      return
+    }
+    if (file.size > maxBannerImageBytes) {
+      showToast('La imagen debe pesar 5 MB o menos.')
+      return
+    }
+
+    setUploadingTarget(target)
+    let uploadedPath: string | null = null
+    let storageClient: typeof import('../../lib/supabase').supabase | null = null
+    try {
+      const { supabase } = await import('../../lib/supabase')
+      storageClient = supabase
+      if (!storageClient) throw new Error('Supabase Storage no está configurado.')
+
+      uploadedPath = `banners/${target}/${crypto.randomUUID()}.${extension}`
+      const { error: uploadError } = await storageClient.storage
+        .from(bannerMediaBucket)
+        .upload(uploadedPath, file, {
+          cacheControl: '31536000',
+          contentType: file.type,
+          upsert: false,
+        })
+      if (uploadError) throw uploadError
+
+      const url = storageClient.storage.from(bannerMediaBucket).getPublicUrl(uploadedPath).data.publicUrl
+      if (target === 'permanent') {
+        setPermanentForm((current) => ({ ...current, background_url: url }))
+      } else {
+        setForm((current) => ({ ...current, background_url: url }))
+      }
+      showToast('Imagen de fondo cargada. Guarda los cambios para publicarla.')
+    } catch (uploadError) {
+      if (uploadedPath && storageClient) {
+        const { error: cleanupError } = await storageClient.storage.from(bannerMediaBucket).remove([uploadedPath])
+        if (cleanupError) console.error('Unable to clean up failed banner background upload.', cleanupError)
+      }
+      console.error('Unable to upload banner background.', uploadError)
+      showToast(uploadError instanceof Error ? uploadError.message : 'No se pudo subir la imagen.')
+    } finally {
+      setUploadingTarget(null)
+    }
+  }
+
+  const savePermanentBanner = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setSavingPermanent(true)
     setError('')
     try {
-      await apiRequest<{ saved: boolean }>(
-        '/api/admin/banners/permanent/rates',
-        token,
-        {
-          method: 'PUT',
-          body: JSON.stringify({
-            rates: rarityOptions.map(({ value }) => ({
-              rarity: value,
-              rate: Number(permanentRates[value]),
-            })),
-          }),
-        },
-      )
-      showToast('Tasas del banner permanente guardadas.')
+      const payload = {
+        ...permanentForm,
+        background_url: permanentForm.background_url.trim() || null,
+        cost_tickets: Number(permanentForm.cost_tickets),
+        daily_pull_limit: Number(permanentForm.daily_pull_limit),
+        rates: rarityOptions.map(({ value }) => ({
+          rarity: value,
+          rate: Number(permanentForm.rates[value]),
+        })),
+      }
+      await apiRequest<{ saved: boolean }>('/api/admin/banners/permanent', token, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      })
+      showToast('Banner permanente actualizado.')
       await loadBanners()
     } catch (saveError) {
-      console.error('Unable to save permanent banner rates.', saveError)
-      setError(saveError instanceof Error ? saveError.message : 'No se pudieron guardar las tasas.')
+      console.error('Unable to save permanent banner.', saveError)
+      setError(saveError instanceof Error ? saveError.message : 'No se pudo guardar el banner permanente.')
     } finally {
-      setSavingPermanentRates(false)
+      setSavingPermanent(false)
     }
   }
 
@@ -244,9 +427,9 @@ export function AdminBannersPanel({
         <p className="text-[10px] font-black uppercase tracking-[0.22em] text-violet-200">
           Administración de banners
         </p>
-        <h2 className="mt-1 font-display text-2xl font-black uppercase">Banners limitados</h2>
+        <h2 className="mt-1 font-display text-2xl font-black uppercase">Banners</h2>
         <p className="mt-2 max-w-3xl text-xs leading-5 text-muted">
-          Configura fechas, fondo, tasas de rareza y cartas. Los cambios se guardan en una sola transacción.
+          Configura el banner permanente y los banners limitados: fondos, fechas, tasas de rareza y cartas.
         </p>
       </div>
 
@@ -256,46 +439,124 @@ export function AdminBannersPanel({
         </p>
       )}
 
-      <div className="mb-6 border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000] sm:p-5">
-        <div className="mb-4">
-          <h3 className="font-display text-lg font-black uppercase">Banner permanente · tasas</h3>
-          <p className="mt-1 text-[10px] leading-4 text-muted">
-            El pool incluye automáticamente todas las cartas activas. Solo activa rarezas con cartas existentes.
-          </p>
+      <form
+        className="mb-6 grid gap-4 border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000] sm:p-5"
+        onSubmit={(event) => void savePermanentBanner(event)}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="font-display text-lg font-black uppercase">Banner permanente</h3>
+            <p className="mt-1 text-[10px] leading-4 text-muted">
+              Configura nombre, descripción, fondo, costo y tasas. El pool usa todas las cartas activas y no hay límite diario de tiradas.
+            </p>
+          </div>
+          <span className="border-2 border-black bg-[#202538] px-2.5 py-1 text-[9px] font-black uppercase text-violet-100">
+            {permanent?.slug ?? 'permanent'}
+          </span>
         </div>
-        <div className="grid gap-3 sm:grid-cols-5">
-          {rarityOptions.map(({ value, label }) => (
-            <label className="text-[9px] font-bold text-muted" key={`permanent-${value}`}>
-              {label}
+
+        <div className="grid gap-4 xl:grid-cols-2">
+          <div className="grid gap-3">
+            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+              Nombre
               <input
-                className="mt-1 min-h-10 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-2 text-xs text-white outline-none focus:border-violet-300"
-                max={1}
-                min={0}
-                onChange={(event) =>
-                  setPermanentRates((current) => ({ ...current, [value]: event.target.value }))
-                }
+                className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
+                disabled={savingPermanent}
+                maxLength={100}
+                onChange={(event) => setPermanentForm((current) => ({ ...current, name: event.target.value }))}
                 required
-                step="0.000001"
-                type="number"
-                value={permanentRates[value]}
+                value={permanentForm.name}
               />
             </label>
-          ))}
+            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+              Descripción visible
+              <textarea
+                className="mt-2 min-h-16 w-full resize-y border-2 border-black bg-[#0b0d13] px-3 py-2 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
+                disabled={savingPermanent}
+                maxLength={1000}
+                onChange={(event) => setPermanentForm((current) => ({ ...current, description: event.target.value }))}
+                value={permanentForm.description}
+              />
+            </label>
+            <BannerBackgroundField
+              disabled={savingPermanent || uploadingTarget !== null}
+              idPrefix="permanent-banner"
+              onChange={(background_url) => setPermanentForm((current) => ({ ...current, background_url }))}
+              onFile={(file) => void uploadBannerBackground('permanent', file)}
+              uploading={uploadingTarget === 'permanent'}
+              value={permanentForm.background_url}
+            />
+          </div>
+
+          <div className="grid gap-3">
+            <div className="grid gap-3">
+              <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                Costo (tickets)
+                <input
+                  className="mt-2 min-h-11 w-full border-2 border-black bg-[#0b0d13] px-3 text-sm text-white outline-none focus:border-violet-300"
+                  disabled={savingPermanent}
+                  max={100}
+                  min={1}
+                  onChange={(event) => setPermanentForm((current) => ({ ...current, cost_tickets: event.target.value }))}
+                  required
+                  type="number"
+                  value={permanentForm.cost_tickets}
+                />
+              </label>
+            </div>
+            <label className="flex cursor-pointer items-center gap-3 border-2 border-black bg-[#0e1119] px-3 py-3 text-xs font-bold text-white">
+              <input
+                checked={permanentForm.is_active}
+                className="h-4 w-4 accent-emerald-200"
+                disabled={savingPermanent}
+                onChange={(event) => setPermanentForm((current) => ({ ...current, is_active: event.target.checked }))}
+                type="checkbox"
+              />
+              Banner permanente activo
+            </label>
+            <fieldset className="border-2 border-black bg-[#0e1119] p-3">
+              <legend className="px-1 text-[10px] font-black uppercase tracking-wider text-muted">
+                Tasas de rareza (pesos relativos)
+              </legend>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                {rarityOptions.map(({ value, label }) => (
+                  <label className="text-[9px] font-bold text-muted" key={`permanent-${value}`}>
+                    {label}
+                    <input
+                      className="mt-1 min-h-10 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-2 text-xs text-white outline-none focus:border-violet-300"
+                      disabled={savingPermanent}
+                      max={1}
+                      min={0}
+                      onChange={(event) =>
+                        setPermanentForm((current) => ({
+                          ...current,
+                          rates: { ...current.rates, [value]: event.target.value },
+                        }))
+                      }
+                      required
+                      step="0.000001"
+                      type="number"
+                      value={permanentForm.rates[value]}
+                    />
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <button
+              className="inline-flex min-h-11 items-center justify-center gap-2 border-2 border-black bg-violet-300 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000] disabled:opacity-50"
+              disabled={savingPermanent || loading || uploadingTarget !== null}
+              type="submit"
+            >
+              {savingPermanent ? (
+                <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save aria-hidden="true" className="h-4 w-4" />
+              )}
+              Guardar banner permanente
+            </button>
+          </div>
         </div>
-        <button
-          className="mt-4 inline-flex min-h-10 items-center justify-center gap-2 border-2 border-black bg-violet-300 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000] disabled:opacity-50"
-          disabled={savingPermanentRates || loading}
-          onClick={() => void savePermanentRates()}
-          type="button"
-        >
-          {savingPermanentRates ? (
-            <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
-          ) : (
-            <Save aria-hidden="true" className="h-4 w-4" />
-          )}
-          Guardar tasas
-        </button>
-      </div>
+      </form>
 
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.2fr)]">
         <div className="border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000] sm:p-5">
@@ -367,7 +628,7 @@ export function AdminBannersPanel({
               <h3 className="font-display text-lg font-black uppercase">
                 {editingId ? 'Editar banner' : 'Crear banner'}
               </h3>
-              <p className="text-[10px] text-muted">El banner permanente no se modifica aquí.</p>
+              <p className="text-[10px] text-muted">Los banners limitados se configuran aparte del banner permanente.</p>
             </div>
           </div>
 
@@ -411,16 +672,14 @@ export function AdminBannersPanel({
             />
           </label>
 
-          <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-            Imagen de fondo (HTTPS)
-            <input
-              className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
-              onChange={(event) => setForm((current) => ({ ...current, background_url: event.target.value }))}
-              placeholder="https://..."
-              type="url"
-              value={form.background_url}
-            />
-          </label>
+          <BannerBackgroundField
+            disabled={saving || uploadingTarget !== null}
+            idPrefix="limited-banner"
+            onChange={(background_url) => setForm((current) => ({ ...current, background_url }))}
+            onFile={(file) => void uploadBannerBackground('limited', file)}
+            uploading={uploadingTarget === 'limited'}
+            value={form.background_url}
+          />
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-[10px] font-black uppercase tracking-wider text-muted">
@@ -443,7 +702,7 @@ export function AdminBannersPanel({
             </label>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-[10px] font-black uppercase tracking-wider text-muted">
               Costo (tickets)
               <input
@@ -454,18 +713,6 @@ export function AdminBannersPanel({
                 required
                 type="number"
                 value={form.cost_tickets}
-              />
-            </label>
-            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-              Tiradas / día
-              <input
-                className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-sm text-white outline-none focus:border-violet-300"
-                max={10}
-                min={1}
-                onChange={(event) => setForm((current) => ({ ...current, daily_pull_limit: event.target.value }))}
-                required
-                type="number"
-                value={form.daily_pull_limit}
               />
             </label>
             <label className="text-[10px] font-black uppercase tracking-wider text-muted">

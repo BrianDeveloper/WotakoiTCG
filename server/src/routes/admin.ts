@@ -59,7 +59,7 @@ const bannerRatesSchema = z
     }
   })
 
-function isAllowedCalendarImageUrl(value: string) {
+function isAllowedMediaImageUrl(value: string) {
   try {
     const url = new URL(value)
     if (url.username || url.password) return false
@@ -73,12 +73,17 @@ function isAllowedCalendarImageUrl(value: string) {
   }
 }
 
+const bannerImageUrlSchema = z
+  .string()
+  .url()
+  .refine(isAllowedMediaImageUrl, 'Banner image URLs must use HTTPS or the configured local Supabase URL.')
+
 const calendarDaySchema = z.object({
   day_of_month: z.number().int().min(1).max(31),
   reward_tickets: z.number().int().min(0).max(100),
   reward_coins: z.number().int().min(0).max(1_000_000),
   background_url: z.string().url()
-    .refine(isAllowedCalendarImageUrl, 'Image URLs must use HTTPS or the configured local Supabase URL.')
+    .refine(isAllowedMediaImageUrl, 'Image URLs must use HTTPS or the configured local Supabase URL.')
     .nullable(),
 }).strict().refine(
   (day) => day.reward_tickets > 0 || day.reward_coins > 0,
@@ -105,7 +110,7 @@ const bannerInputSchema = z
     slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
     name: z.string().trim().min(1).max(100),
     description: z.string().max(1000).default(''),
-    background_url: httpsUrlSchema.nullable().default(null),
+    background_url: bannerImageUrlSchema.nullable().default(null),
     pool_mode: z.enum(['dynamic', 'selected']),
     is_active: z.boolean(),
     starts_at: z.string().refine((value) => !Number.isNaN(Date.parse(value))).nullable(),
@@ -134,6 +139,16 @@ const bannerInputSchema = z
       context.addIssue({ code: 'custom', message: 'A selected pool must contain at least one card.', path: ['pool_card_ids'] })
     }
   })
+
+const permanentBannerInputSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  description: z.string().max(1000).default(''),
+  background_url: bannerImageUrlSchema.nullable().default(null),
+  is_active: z.boolean(),
+  cost_tickets: z.number().int().min(1).max(100),
+  daily_pull_limit: z.number().int().min(1).max(10),
+  rates: bannerRatesSchema,
+})
 
 export const adminRouter = Router()
 
@@ -376,6 +391,55 @@ adminRouter.get('/banners', async (_request, response) => {
     return
   }
   response.json({ banners: data })
+})
+
+adminRouter.get('/banners/permanent', async (_request, response) => {
+  const { data, error } = await supabaseAdmin
+    .from('banners')
+    .select(
+      'id, slug, name, description, background_url, is_active, cost_tickets, daily_pull_limit, banner_rates(rarity, rate)',
+    )
+    .eq('kind', 'permanent')
+    .maybeSingle()
+
+  if (error) {
+    console.error('Unable to load the permanent banner.', error)
+    response.status(500).json({ error: 'Unable to load the permanent banner.' })
+    return
+  }
+  if (!data) {
+    response.status(404).json({ error: 'Permanent banner not found.' })
+    return
+  }
+  response.json({ banner: data })
+})
+
+adminRouter.put('/banners/permanent', async (request, response) => {
+  const parsed = permanentBannerInputSchema.safeParse(request.body)
+  if (!parsed.success) {
+    response.status(400).json({ error: 'Invalid permanent banner data.', details: parsed.error.flatten() })
+    return
+  }
+
+  const { error } = await supabaseAdmin.rpc('admin_save_permanent_banner', {
+    p_name: parsed.data.name,
+    p_description: parsed.data.description,
+    p_background_url: parsed.data.background_url,
+    p_is_active: parsed.data.is_active,
+    p_cost_tickets: parsed.data.cost_tickets,
+    p_daily_pull_limit: parsed.data.daily_pull_limit,
+    p_rates: parsed.data.rates,
+  })
+  if (error) {
+    if (error.code === 'P0001') {
+      response.status(400).json({ error: error.message })
+      return
+    }
+    console.error('Unable to save the permanent banner.', error)
+    response.status(500).json({ error: 'Unable to save the permanent banner.' })
+    return
+  }
+  response.json({ saved: true })
 })
 
 adminRouter.get('/banners/permanent/rates', async (_request, response) => {

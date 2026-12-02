@@ -4,6 +4,9 @@ import { requireUser } from '../middleware/requireUser.js'
 import { supabaseAdmin } from '../lib/supabaseAdmin.js'
 
 const slugSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+const pullRequestSchema = z.object({
+  count: z.number().int().min(1).max(10).default(1),
+}).default({ count: 1 })
 const rarityOrder = ['mythic', 'legendary', 'epic', 'rare', 'common']
 
 function getDropStatus(data: unknown) {
@@ -55,7 +58,6 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
     activeCardCount,
     quests,
     progress,
-    pulls,
   ] = await Promise.all([
     supabaseAdmin.from('wallets').select('tickets, coins, event_tokens').eq('user_id', userId).maybeSingle(),
     supabaseAdmin
@@ -68,7 +70,7 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
       .maybeSingle(),
     supabaseAdmin
       .from('banners')
-      .select('id, slug, name, kind, description, background_url, pool_mode, cost_tickets, daily_pull_limit, starts_at, ends_at')
+      .select('id, slug, name, kind, description, background_url, pool_mode, cost_tickets, starts_at, ends_at')
       .eq('is_active', true)
       .or(`starts_at.is.null,starts_at.lte.${now.toISOString()}`)
       .or(`ends_at.is.null,ends_at.gt.${now.toISOString()}`)
@@ -95,11 +97,6 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
       .select('quest_id, progress, is_claimed, completed_at, claimed_at')
       .eq('user_id', userId)
       .eq('quest_day', today),
-    supabaseAdmin
-      .from('banner_pulls')
-      .select('banner_id')
-      .eq('user_id', userId)
-      .eq('pull_day', today),
   ])
 
   const queryErrors = [
@@ -113,7 +110,6 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
     activeCardCount.error,
     quests.error,
     progress.error,
-    pulls.error,
   ].filter(Boolean)
 
   if (queryErrors.length > 0) {
@@ -146,8 +142,6 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
   const featureRows = featured.data ?? []
   const rateRows = rates.data ?? []
   const poolRows = poolMemberships.data ?? []
-  const pullRows = pulls.data ?? []
-  const pullCount = pullRows.length
 
   const bannerResults = (banners.data ?? []).map((banner) => {
     const featuredCards = featureRows.flatMap((entry) => {
@@ -178,14 +172,6 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
         banner.kind === 'permanent' || banner.pool_mode === 'dynamic'
           ? activeCardsTotal
           : poolRows.filter((pool) => pool.banner_id === banner.id).length,
-      pullsRemaining: Math.max(
-        0,
-        Math.min(
-          10 - pullCount,
-          banner.daily_pull_limit -
-            pullRows.filter((pull) => pull.banner_id === banner.id).length,
-        ),
-      ),
     }
   })
 
@@ -201,8 +187,6 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
       secondsRemaining: dailyGiftSecondsRemaining,
       claimedAt: dailyGift.data?.claimed_at ?? null,
     },
-    pullsToday: pullCount,
-    pullLimit: 10,
     banners: bannerResults,
     quests: (quests.data ?? []).map((quest) => {
       const state = progressByQuest.get(quest.id)
@@ -335,20 +319,22 @@ homeRouter.post('/quests/:id/claim', requireUser, async (request, response) => {
 
 homeRouter.post('/banners/:slug/pull', requireUser, async (request, response) => {
   const slug = slugSchema.safeParse(request.params.slug)
-  if (!slug.success) {
-    response.status(400).json({ error: 'Invalid banner slug.' })
+  const body = pullRequestSchema.safeParse(request.body ?? {})
+  if (!slug.success || !body.success) {
+    response.status(400).json({ error: 'Invalid banner pull request.' })
     return
   }
 
   const userId: string = response.locals.userId
-  const { data, error } = await supabaseAdmin.rpc('pull_banner', {
+  const { data, error } = await supabaseAdmin.rpc('pull_banner_batch', {
     p_user_id: userId,
     p_banner_slug: slug.data,
+    p_count: body.data.count,
   })
   if (error) {
     respondWithRpcError(response, 'Banner pull', error)
     return
   }
-  const pull = Array.isArray(data) ? data[0] : data
-  response.status(201).json({ pull })
+  const pulls = data ?? []
+  response.status(201).json({ pulls, pull: pulls[0] ?? null })
 })

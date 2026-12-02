@@ -97,9 +97,10 @@ on conflict do nothing;
 ```
 
 La API verifica el token y ese rol antes de permitir búsquedas o cambios en el
-catálogo y en los banners. El panel permite configurar tasas del banner
-permanente y, para los limitados, vigencia, imagen de fondo, tasas de rareza,
-cartas destacadas y pool de tiradas.
+catálogo y en los banners. El panel permite configurar nombre, descripción,
+fondo por URL o subida, costo y tasas de rareza del banner permanente; para los
+limitados, además, vigencia, cartas destacadas y pool de tiradas. Los tiros
+están disponibles en `x1` y `x10` y no tienen límite diario.
 
 ## Android
 
@@ -122,9 +123,14 @@ públicas tienen RLS habilitado y no hay tablas de sobres ni Roleplay.
 Para bases ya creadas, aplica las migraciones incrementales en orden
 cronológico. Entre ellas,
 `supabase/migrations/20261202110000_advent_calendar.sql` para instalar las
-recompensas, el historial y la operación atómica de reclamo del calendario, y
+recompensas, el historial y la operación atómica de reclamo del calendario,
 `supabase/migrations/20261202120000_advent_calendar_media.sql` para habilitar
-los fondos subidos, limitados a administradores.
+los fondos subidos, limitados a administradores, y
+`supabase/migrations/20261202130000_banner_media_and_batch_pulls.sql` para los
+fondos de banners y las tiradas `x1`/`x10` atómicas, y
+`supabase/migrations/20261202140000_remove_banner_daily_limits.sql` para quitar
+el límite diario de tiradas. Estas dos últimas migraciones aún no se validaron
+contra una instancia PostgreSQL local.
 **Nada se ha aplicado a la base remota.** Antes de desplegar, valida los
 flujos completos de interfaz/API con una sesión autenticada y revisa el plan
 de migración para cualquier base que no esté vacía.

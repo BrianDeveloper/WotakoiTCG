@@ -15,8 +15,12 @@ type BannerPool = {
 }
 
 type BannerPull = {
+  pull_id: string
+  inventory_id: string
+  card_id: string
   card_name: string
   card_rarity: string
+  card_image_url: string | null
 }
 
 const rarityLabels: Record<string, string> = {
@@ -70,7 +74,7 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
   const [pool, setPool] = useState<BannerPool | null>(null)
   const [poolOpen, setPoolOpen] = useState(false)
   const [poolLoading, setPoolLoading] = useState(false)
-  const [pulling, setPulling] = useState(false)
+  const [pulling, setPulling] = useState<1 | 10 | null>(null)
 
   const togglePool = async () => {
     if (poolOpen) {
@@ -96,37 +100,47 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
     setPoolOpen(true)
   }
 
-  const pull = async () => {
+  const pull = async (count: 1 | 10) => {
     if (!session?.access_token) return
-    setPulling(true)
+    setPulling(count)
     try {
-      const result = await apiRequest<{ pull: BannerPull }>(
+      const result = await apiRequest<{ pulls: BannerPull[]; pull: BannerPull | null }>(
         `/api/banners/${encodeURIComponent(banner.slug)}/pull`,
         session.access_token,
-        { method: 'POST' },
+        {
+          method: 'POST',
+          body: JSON.stringify({ count }),
+        },
       )
-      showToast(`¡Obtuviste ${result.pull.card_name} · ${rarityLabels[result.pull.card_rarity] ?? result.pull.card_rarity}!`)
+      const pulls = result.pulls ?? []
+      if (pulls.length === 1) {
+        const card = pulls[0]
+        showToast(`¡Obtuviste ${card.card_name} · ${rarityLabels[card.card_rarity] ?? card.card_rarity}!`)
+      } else if (pulls.length > 1) {
+        const best = pulls.reduce((current, card) => {
+          const currentIndex = Object.keys(rarityLabels).indexOf(current.card_rarity)
+          const cardIndex = Object.keys(rarityLabels).indexOf(card.card_rarity)
+          return cardIndex > currentIndex ? card : current
+        })
+        showToast(`¡Obtuviste ${pulls.length} cartas! Mejor: ${best.card_name} · ${rarityLabels[best.card_rarity] ?? best.card_rarity}.`)
+      } else {
+        showToast('La tirada no devolvió cartas.')
+      }
       await refresh()
     } catch (error) {
       console.error('Banner pull failed.', error)
       showToast(error instanceof Error ? error.message : 'No se pudo completar la tirada.')
     } finally {
-      setPulling(false)
+      setPulling(null)
     }
   }
 
   const rates = pool?.rates ?? banner.rates
   const rateTotal = rates.reduce((sum, item) => sum + Number(item.rate), 0)
-  const pullsToday = data?.pullsToday ?? 0
-  const pullsRemaining = Math.min(
-    banner.pullsRemaining,
-    Math.max(0, 10 - pullsToday),
-  )
-  const canPull =
+  const canPull = (count: 1 | 10) =>
     data !== null &&
-    data.wallet.tickets >= banner.cost_tickets &&
-    pullsRemaining > 0 &&
-    !pulling
+    data.wallet.tickets >= banner.cost_tickets * count &&
+    pulling === null
 
   return (
     <article className="relative isolate overflow-hidden rounded-2xl border-2 border-black bg-[#171b29] shadow-[0_6px_0_#000]">
@@ -167,11 +181,11 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
             <Ticket aria-hidden="true" className="h-3.5 w-3.5 text-amber-200" />
             {banner.cost_tickets} ticket{banner.cost_tickets === 1 ? '' : 's'}
           </span>
-          <span>{pullsRemaining} tiradas disponibles</span>
+          <span>Sin límite diario</span>
         </div>
-        <div className="flex w-full gap-2 sm:w-auto">
+        <div className="grid w-full gap-2 sm:w-auto sm:flex sm:items-center">
           <button
-            className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border-2 border-black bg-panel px-3 text-[10px] font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-panel-raised disabled:opacity-60 sm:flex-none"
+            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border-2 border-black bg-panel px-3 text-[10px] font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-panel-raised disabled:opacity-60"
             disabled={poolLoading}
             onClick={() => void togglePool()}
             type="button"
@@ -183,20 +197,25 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
             )}
             {poolOpen ? 'Cerrar pool' : 'Ver pool / rates'}
           </button>
-          <button
-            className="min-h-10 flex-1 rounded-lg border-2 border-black bg-violet-300 px-4 text-[10px] font-black uppercase text-ink shadow-[0_3px_0_#000] hover:bg-violet-200 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
-            disabled={!canPull}
-            onClick={() => void pull()}
-            type="button"
-          >
-            {pulling
-              ? 'Tirando...'
-              : pullsRemaining <= 0
-                ? 'Límite diario'
-                : data && data.wallet.tickets < banner.cost_tickets
-                  ? 'Sin tickets'
-                  : 'Tirar'}
-          </button>
+          <div className="grid grid-cols-2 gap-2 sm:flex">
+            {([1, 10] as const).map((count) => (
+              <button
+                aria-label={count === 1 ? 'Tirar una vez' : 'Tirar diez veces'}
+                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border-2 border-black bg-violet-300 px-4 text-sm font-black text-ink shadow-[0_3px_0_#000] hover:bg-violet-200 disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={!canPull(count)}
+                key={count}
+                onClick={() => void pull(count)}
+                type="button"
+              >
+                {pulling === count ? (
+                  <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Ticket aria-hidden="true" className="h-4 w-4 text-ink" />
+                )}
+                <span className="tabular-nums">x{count}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

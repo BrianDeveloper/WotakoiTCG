@@ -10,13 +10,11 @@ export type HomeBanner = {
   background_url: string | null
   pool_mode: 'dynamic' | 'selected'
   cost_tickets: number
-  daily_pull_limit: number
   starts_at: string | null
   ends_at: string | null
   rates: Array<{ rarity: string; rate: number }>
   featuredCards: TradingCardData[]
   poolCardCount: number
-  pullsRemaining: number
 }
 
 export type HomeQuest = {
@@ -38,8 +36,6 @@ export type HomeData = {
   wallet: { tickets: number; coins: number; event_tokens: number }
   drop: { pendingTickets: number; secondsToNext: number }
   dailyGift: { tickets: number; secondsRemaining: number; claimedAt: string | null }
-  pullsToday: number
-  pullLimit: number
   banners: HomeBanner[]
   quests: HomeQuest[]
   questResetAt: string

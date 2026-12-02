@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { BarChart3, Heart, Layers3, LoaderCircle, RefreshCw, Search, Star } from 'lucide-react'
+import { BarChart3, Heart, Layers3, LoaderCircle, RefreshCw, Search } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../auth/useAuth'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
@@ -289,24 +289,14 @@ export function CollectionPage() {
       ) : (
         <div className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
           {filteredCards.map((card) => (
-            <div className="relative mx-auto w-full max-w-[190px]" key={card.userCardId}>
-              <TradingCard card={card} compact />
-              <button
-                aria-label={card.is_favorite ? `Quitar ${card.name} de favoritas` : `Marcar ${card.name} como favorita`}
-                aria-pressed={card.is_favorite}
-                className={`absolute right-2 top-2 z-10 grid h-8 w-8 place-items-center rounded-lg border-2 border-black shadow-[0_2px_0_#000] disabled:opacity-50 ${
-                  card.is_favorite ? 'bg-amber-200 text-ink' : 'bg-[#0b0d13]/90 text-white'
-                }`}
-                disabled={updatingFavorite === card.userCardId}
-                onClick={() => void toggleFavorite(card)}
-                type="button"
-              >
-                {updatingFavorite === card.userCardId ? (
-                  <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Star aria-hidden="true" className={`h-4 w-4 ${card.is_favorite ? 'fill-current' : ''}`} />
-                )}
-              </button>
+            <div className="mx-auto w-full max-w-[190px]" key={card.userCardId}>
+              <TradingCard
+                card={card}
+                compact
+                favoriteBusy={updatingFavorite === card.userCardId}
+                isFavorite={card.is_favorite}
+                onToggleFavorite={() => void toggleFavorite(card)}
+              />
             </div>
           ))}
         </div>
