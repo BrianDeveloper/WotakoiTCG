@@ -239,7 +239,7 @@ export function AdminBannersPanel({
   const activeCards = cards.filter((card) => card.is_active)
 
   return (
-    <section className="mt-10 border-t-2 border-black pt-8">
+    <section className="mt-10 scroll-mt-24 border-t-2 border-black pt-8" id="admin-banners">
       <div className="mb-5">
         <p className="text-[10px] font-black uppercase tracking-[0.22em] text-violet-200">
           Administración de banners

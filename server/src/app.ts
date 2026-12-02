@@ -2,6 +2,7 @@ import cors from 'cors'
 import express from 'express'
 import { env } from './config/env.js'
 import { adminRouter } from './routes/admin.js'
+import { adventCalendarRouter } from './routes/adventCalendar.js'
 import { catalogSearchRouter } from './routes/catalogSearch.js'
 import { collectionRouter } from './routes/collection.js'
 import { homeRouter } from './routes/home.js'
@@ -19,6 +20,7 @@ app.get('/api/health', (_request, response) => {
   response.json({ status: 'ok' })
 })
 app.use('/api/admin', adminRouter)
+app.use('/api', adventCalendarRouter)
 app.use('/api', catalogSearchRouter)
 app.use('/api', homeRouter)
 app.use('/api', collectionRouter)

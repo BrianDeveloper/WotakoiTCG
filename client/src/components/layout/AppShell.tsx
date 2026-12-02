@@ -1,6 +1,6 @@
 import type { PropsWithChildren } from 'react'
 import { NavLink } from 'react-router-dom'
-import { LogOut, ShieldCheck, Sparkles } from 'lucide-react'
+import { Coins, LogOut, Settings2, ShieldCheck, Sparkles, Ticket, UserRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../../auth/useAuth'
 import { useToast } from '../toast/useToast'
@@ -11,19 +11,19 @@ import { usePreferences } from '../../features/profile/usePreferences'
 
 function Brand() {
   return (
-    <div className="flex items-center gap-3">
-      <div className="grid h-10 w-10 place-items-center border-2 border-black bg-violet-300 text-ink shadow-[0_3px_0_#000]">
+    <NavLink aria-label="Wotakoi TCG - Inicio" className="flex shrink-0 items-center gap-2.5" to="/">
+      <span className="grid h-9 w-9 place-items-center rounded-xl border-2 border-black bg-violet-300 text-ink shadow-[0_3px_0_#000] sm:h-10 sm:w-10">
         <Sparkles aria-hidden="true" className="h-5 w-5" />
-      </div>
-      <div>
-        <p className="font-display text-lg font-black uppercase leading-none tracking-wide text-white">
+      </span>
+      <span className="hidden sm:block">
+        <span className="block font-display text-base font-black uppercase leading-none tracking-wide text-white sm:text-lg">
           Wotakoi
-        </p>
-        <p className="mt-1 text-[10px] font-bold uppercase tracking-[0.24em] text-muted">
+        </span>
+        <span className="mt-1 hidden text-[9px] font-bold uppercase tracking-[0.2em] text-muted xl:block">
           Trading card club
-        </p>
-      </div>
-    </div>
+        </span>
+      </span>
+    </NavLink>
   )
 }
 
@@ -34,34 +34,48 @@ function NavigationLinks({
   mobile?: boolean
   isAdmin: boolean
 }) {
-  const links = isAdmin
-    ? [...navigationItems, { label: 'Admin', to: '/admin', icon: ShieldCheck }]
-    : navigationItems
+  const links = [
+    ...navigationItems,
+    ...(isAdmin ? [{ label: 'Admin', to: '/admin', icon: ShieldCheck }] : []),
+    ...(mobile ? [{ label: 'Perfil', to: '/profile', icon: UserRound }] : []),
+  ]
 
   return (
     <nav
       aria-label={mobile ? 'Navegación móvil' : 'Navegación principal'}
       className={
         mobile
-            ? `grid ${isAdmin ? 'grid-cols-6' : 'grid-cols-5'}`
-          : 'mt-12 flex flex-col gap-2'
+          ? `grid ${isAdmin ? 'grid-cols-7' : 'grid-cols-6'}`
+          : 'flex flex-col items-center gap-2'
       }
     >
       {links.map(({ label, to, icon: Icon }) => (
         <NavLink
           key={to}
           className={({ isActive }) =>
-            `flex items-center ${mobile ? 'flex-col gap-1 px-1 py-2 text-[10px]' : 'gap-3 px-3 py-3 text-sm'} font-bold transition ${
+            `group relative flex items-center font-bold transition ${
+              mobile
+                ? 'min-w-0 flex-col gap-1 rounded-xl px-1 py-2 text-[10px]'
+                : 'h-12 w-12 justify-center rounded-xl'
+            } ${
               isActive
                 ? 'border-2 border-black bg-violet-300 text-ink shadow-[0_3px_0_#000]'
                 : 'text-muted hover:bg-panel-raised hover:text-white'
             }`
           }
+          aria-label={label}
           end={to === '/'}
+          title={label}
           to={to}
         >
           <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
-          <span>{label}</span>
+          {mobile ? (
+            <span className="max-w-full truncate">{label}</span>
+          ) : (
+            <span className="pointer-events-none absolute left-[calc(100%+0.75rem)] top-1/2 z-50 hidden -translate-y-1/2 whitespace-nowrap rounded-lg border-2 border-black bg-[#161b2a] px-3 py-2 text-xs font-black text-white shadow-[0_3px_0_#000] group-hover:block group-focus-visible:block">
+              {label}
+            </span>
+          )}
         </NavLink>
       ))}
     </nav>
@@ -79,6 +93,10 @@ export function AppShell({ children }: PropsWithChildren) {
     user?.user_metadata?.full_name ??
     user?.user_metadata?.name ??
     'Coleccionista'
+  const metadataAvatar = user?.user_metadata?.avatar_url ?? user?.user_metadata?.picture
+  const avatarUrl = typeof metadataAvatar === 'string' && metadataAvatar.startsWith('https://')
+    ? metadataAvatar
+    : null
 
   useEffect(() => {
     const token = session?.access_token
@@ -116,54 +134,113 @@ export function AppShell({ children }: PropsWithChildren) {
   return (
     <div className="app-shell min-h-screen overflow-x-hidden bg-ink text-white" data-accent={accent}>
       <div className="mx-auto flex min-h-screen max-w-[1600px]">
-        <aside className="hidden w-64 shrink-0 border-r-2 border-black bg-[#10131d] p-5 lg:block">
-          <Brand />
-          <NavigationLinks isAdmin={isAdmin} />
-          <div className="mt-auto pt-12">
-            <div className="border-2 border-black bg-panel p-4 shadow-[0_4px_0_#000]">
-              <p className="text-[10px] font-black uppercase tracking-[0.2em] text-muted">
-                Temporada inicial
-              </p>
-              <p className="mt-2 text-sm font-bold text-white">Tu próxima carta te espera.</p>
+        <aside aria-label="Navegación lateral" className="hidden h-0 w-[92px] shrink-0 lg:block">
+          <div
+            className="fixed top-1/2 z-[80] w-[92px] -translate-y-1/2 px-3 py-4"
+            style={{ left: 'max(0px, calc((100vw - 1600px) / 2))' }}
+          >
+            <div className="flex flex-col items-center rounded-2xl border-2 border-black bg-[#10131d] px-2 py-3 shadow-[0_4px_0_#000]">
+              <NavigationLinks isAdmin={isAdmin} />
+              <div className="mt-auto flex flex-col items-center gap-2 border-t-2 border-black pt-3">
+                <NavLink
+                  aria-label="Perfil"
+                  className={({ isActive }) =>
+                    `group relative grid h-12 w-12 place-items-center rounded-full border-2 border-black shadow-[0_3px_0_#000] ${
+                      isActive ? 'bg-violet-300 text-ink' : 'bg-panel text-muted hover:text-white'
+                    }`
+                  }
+                  title="Perfil"
+                  to="/profile"
+                >
+                  {avatarUrl ? (
+                    <img
+                      alt=""
+                      className="h-full w-full rounded-full object-cover"
+                      referrerPolicy="no-referrer"
+                      src={avatarUrl}
+                    />
+                  ) : (
+                    <span className="grid h-full w-full place-items-center text-sm font-black">
+                      {displayName.slice(0, 1).toUpperCase() || <UserRound aria-hidden="true" className="h-5 w-5" />}
+                    </span>
+                  )}
+                  <span className="pointer-events-none absolute left-[calc(100%+0.75rem)] top-1/2 z-50 hidden -translate-y-1/2 whitespace-nowrap rounded-lg border-2 border-black bg-[#161b2a] px-3 py-2 text-xs font-black text-white shadow-[0_3px_0_#000] group-hover:block group-focus-visible:block">
+                    Perfil
+                  </span>
+                </NavLink>
+                <NavLink
+                  aria-label="Preferencias"
+                  className={({ isActive }) =>
+                    `group relative grid h-12 w-12 place-items-center rounded-xl transition ${
+                      isActive ? 'bg-violet-300 text-ink shadow-[0_3px_0_#000]' : 'text-muted hover:bg-panel-raised hover:text-white'
+                    }`
+                  }
+                  title="Preferencias"
+                  to="/preferences"
+                >
+                  <Settings2 aria-hidden="true" className="h-5 w-5" />
+                  <span className="pointer-events-none absolute left-[calc(100%+0.75rem)] top-1/2 z-50 hidden -translate-y-1/2 whitespace-nowrap rounded-lg border-2 border-black bg-[#161b2a] px-3 py-2 text-xs font-black text-white shadow-[0_3px_0_#000] group-hover:block group-focus-visible:block">
+                    Preferencias
+                  </span>
+                </NavLink>
+              </div>
             </div>
           </div>
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b-2 border-black bg-[#0e1119]/95 px-4 backdrop-blur md:px-8">
-            <div className="lg:hidden">
+          <header className="sticky top-0 z-[60] flex min-h-16 items-center justify-between gap-2 border-b-2 border-black bg-[#0e1119]/95 px-3 backdrop-blur sm:px-4 md:px-6">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-4">
               <Brand />
             </div>
-            <div className="hidden items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-emerald-300 lg:flex">
-              <span className="h-2 w-2 rounded-full bg-emerald-300 shadow-[0_0_12px_#6ee7b7]" />
-              Cuenta conectada
-            </div>
-            <div className="ml-auto flex min-w-0 items-center gap-3">
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
               {homeData && (
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 border-2 border-black bg-panel px-2 py-1.5 text-[10px] font-black text-white sm:px-3 sm:text-xs">
-                    <span aria-hidden="true" className="text-amber-200">T</span>
+                <div aria-label="Saldo" className="flex min-w-0 items-center gap-1.5 sm:gap-2" role="group">
+                  <span className="inline-flex min-h-9 items-center gap-1.5 rounded-full border-2 border-black bg-panel px-2.5 text-[10px] font-black text-white shadow-[0_3px_0_#000] sm:px-3 sm:text-xs">
+                    <Ticket aria-hidden="true" className="h-3.5 w-3.5 text-amber-200" />
                     {homeData.wallet.tickets}
                   </span>
-                  <span className="hidden items-center gap-1.5 border-2 border-black bg-panel px-3 py-1.5 text-xs font-black text-white sm:inline-flex">
-                    <span aria-hidden="true" className="text-yellow-300">¢</span>
+                  <span className="inline-flex min-h-9 items-center gap-1.5 rounded-full border-2 border-black bg-panel px-2.5 text-[10px] font-black text-white shadow-[0_3px_0_#000] sm:px-3 sm:text-xs">
+                    <Coins aria-hidden="true" className="h-3.5 w-3.5 text-yellow-300" />
                     {homeData.wallet.coins}
                   </span>
                   {homeData.banners.some((banner) => banner.kind === 'limited') && (
-                    <span className="hidden items-center gap-1.5 border-2 border-black bg-panel px-3 py-1.5 text-xs font-black text-white md:inline-flex">
-                      <span aria-hidden="true" className="text-cyan-200">E</span>
+                    <span className="hidden min-h-9 items-center gap-1.5 rounded-full border-2 border-black bg-panel px-3 text-xs font-black text-white shadow-[0_3px_0_#000] md:inline-flex">
+                      <Sparkles aria-hidden="true" className="h-3.5 w-3.5 text-cyan-200" />
                       {homeData.wallet.event_tokens}
                     </span>
                   )}
                 </div>
               )}
-              <span className="hidden max-w-32 truncate text-right text-xs font-bold text-white sm:inline md:max-w-none">
-                {displayName}
-              </span>
+              <NavLink
+                aria-label={`Perfil de ${displayName}`}
+                className={({ isActive }) =>
+                  `flex min-h-10 items-center gap-2 rounded-full border-2 border-black bg-panel p-1 pr-2 shadow-[0_3px_0_#000] transition hover:bg-panel-raised ${
+                    isActive ? 'ring-2 ring-violet-300' : ''
+                  }`
+                }
+                title="Perfil"
+                to="/profile"
+              >
+                {avatarUrl ? (
+                  <img
+                    alt=""
+                    className="h-7 w-7 rounded-full border border-black object-cover sm:h-8 sm:w-8"
+                    referrerPolicy="no-referrer"
+                    src={avatarUrl}
+                  />
+                ) : (
+                  <span className="grid h-7 w-7 place-items-center rounded-full border border-black bg-violet-300 text-[10px] font-black text-ink sm:h-8 sm:w-8">
+                    {displayName.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                <span className="hidden max-w-28 truncate text-xs font-black text-white md:block">{displayName}</span>
+              </NavLink>
               <button
                 aria-label="Cerrar sesión"
-                className="grid h-10 w-10 shrink-0 place-items-center border-2 border-black bg-panel text-muted shadow-[0_3px_0_#000] transition hover:bg-rose-300 hover:text-ink"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-black bg-panel text-muted shadow-[0_3px_0_#000] transition hover:bg-rose-300 hover:text-ink"
                 onClick={() => void handleSignOut()}
+                title="Cerrar sesión"
                 type="button"
               >
                 <LogOut aria-hidden="true" className="h-4 w-4" />
@@ -190,7 +267,10 @@ export function AppShell({ children }: PropsWithChildren) {
       </div>
 
       <div className="fixed inset-x-0 bottom-0 z-40 border-t-2 border-black bg-[#10131d]/95 px-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] pt-2 backdrop-blur lg:hidden">
-        <NavigationLinks isAdmin={isAdmin} mobile />
+        <NavigationLinks
+          isAdmin={isAdmin}
+          mobile
+        />
       </div>
     </div>
   )

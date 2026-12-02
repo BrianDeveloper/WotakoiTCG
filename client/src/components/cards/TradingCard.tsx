@@ -65,6 +65,7 @@ export function TradingCard({
     <article
       aria-label={label}
       className={`relative isolate flex aspect-[2/3] w-full max-w-[190px] flex-col overflow-hidden border-2 ${rarity.frame} bg-[#10131d] ${rarity.glow}`}
+      data-trading-card
     >
       <div className="relative min-h-0 flex-1 overflow-hidden bg-[#1a2030]">
         {display === 'back' ? (

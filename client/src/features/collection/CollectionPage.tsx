@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { LoaderCircle, Search, Star } from 'lucide-react'
+import { BarChart3, Heart, Layers3, LoaderCircle, RefreshCw, Search, Star } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../../auth/useAuth'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
 import { useToast } from '../../components/toast/useToast'
@@ -26,6 +27,9 @@ const rarityOptions: Array<{ value: CardRarity; label: string }> = [
   { value: 'common', label: 'Común' },
 ]
 
+type CollectionTab = 'collection' | 'favorites' | 'stats'
+type InventoryFilter = 'all' | 'tradeable' | 'untradeable' | 'duplicates'
+
 export function CollectionPage() {
   const { session } = useAuth()
   const showToast = useToast()
@@ -36,7 +40,9 @@ export function CollectionPage() {
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [rarity, setRarity] = useState<'all' | CardRarity>('all')
-  const [favoritesOnly, setFavoritesOnly] = useState(false)
+  const [activeTab, setActiveTab] = useState<CollectionTab>('collection')
+  const [inventoryFilter, setInventoryFilter] = useState<InventoryFilter>('all')
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'name' | 'series' | 'rarity'>('newest')
   const [updatingFavorite, setUpdatingFavorite] = useState<string | null>(null)
 
   const loadCollection = useCallback(async () => {
@@ -58,11 +64,20 @@ export function CollectionPage() {
     void Promise.resolve().then(loadCollection)
   }, [loadCollection])
 
+  const duplicateCardIds = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const card of cards) counts.set(card.id, (counts.get(card.id) ?? 0) + 1)
+    return new Set([...counts].filter(([, count]) => count > 1).map(([id]) => id))
+  }, [cards])
+
   const filteredCards = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase()
-    return cards.filter((card) => {
+    const filtered = cards.filter((card) => {
       if (rarity !== 'all' && card.rarity !== rarity) return false
-      if (favoritesOnly && !card.is_favorite) return false
+      if (activeTab === 'favorites' && !card.is_favorite) return false
+      if (inventoryFilter === 'tradeable' && card.is_untradeable) return false
+      if (inventoryFilter === 'untradeable' && !card.is_untradeable) return false
+      if (inventoryFilter === 'duplicates' && !duplicateCardIds.has(card.id)) return false
       if (
         normalizedQuery &&
         !`${card.name} ${card.series_name}`.toLocaleLowerCase().includes(normalizedQuery)
@@ -71,7 +86,15 @@ export function CollectionPage() {
       }
       return true
     })
-  }, [cards, favoritesOnly, query, rarity])
+    return filtered.sort((first, second) => {
+      if (sortBy === 'name') return first.name.localeCompare(second.name, 'es')
+      if (sortBy === 'series') return first.series_name.localeCompare(second.series_name, 'es')
+      if (sortBy === 'rarity') return rarityOptions.findIndex((item) => item.value === first.rarity)
+        - rarityOptions.findIndex((item) => item.value === second.rarity)
+      const dateDifference = Date.parse(second.acquired_at) - Date.parse(first.acquired_at)
+      return sortBy === 'newest' ? dateDifference : -dateDifference
+    })
+  }, [activeTab, cards, duplicateCardIds, inventoryFilter, query, rarity, sortBy])
 
   const toggleFavorite = async (card: CollectionCard) => {
     setUpdatingFavorite(card.userCardId)
@@ -107,55 +130,130 @@ export function CollectionPage() {
           </p>
           <h1 className="font-display text-4xl font-black uppercase sm:text-5xl">Colección</h1>
         </div>
-        <span className="border-2 border-black bg-panel px-3 py-2 text-xs font-black text-white shadow-[0_3px_0_#000]">
+        <span className="rounded-xl border-2 border-black bg-panel px-3 py-2 text-xs font-black text-white shadow-[0_3px_0_#000]">
           {cards.length} cartas
         </span>
       </div>
 
-      <section className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-5">
-        {rarityOptions.map((option) => (
-          <div className="border-2 border-black bg-panel px-3 py-2" key={option.value}>
-            <p className="text-[9px] font-black uppercase tracking-wide text-muted">{option.label}</p>
-            <p className="mt-1 font-display text-xl font-black">{byRarity[option.value] ?? 0}</p>
-          </div>
-        ))}
-      </section>
-
-      <section className="mb-5 grid gap-3 border-2 border-black bg-panel p-3 sm:grid-cols-[minmax(0,1fr)_180px_auto]">
-        <label className="relative min-w-0">
-          <span className="sr-only">Buscar por carta o serie</span>
-          <Search aria-hidden="true" className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-          <input
-            className="min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] pl-9 pr-3 text-sm text-white outline-none placeholder:text-muted focus:border-violet-300"
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Buscar carta o serie"
-            value={query}
-          />
-        </label>
-        <label>
-          <span className="sr-only">Filtrar por rareza</span>
-          <select
-            className="min-h-11 w-full border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-white outline-none focus:border-violet-300"
-            onChange={(event) => setRarity(event.target.value as 'all' | CardRarity)}
-            value={rarity}
+      <nav aria-label="Secciones de colección" className="mb-5 flex flex-wrap gap-2 rounded-2xl border-2 border-black bg-panel p-2 shadow-[0_4px_0_#000]">
+        {([
+          { id: 'collection', label: 'Colección', Icon: Layers3 },
+          { id: 'favorites', label: 'Favoritas', Icon: Heart },
+          { id: 'stats', label: 'Stats', Icon: BarChart3 },
+        ] as const).map(({ id, label, Icon }) => (
+          <button
+            aria-current={activeTab === id ? 'page' : undefined}
+            className={`inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl border-2 border-black px-3 text-xs font-black uppercase shadow-[0_2px_0_#000] sm:flex-none ${
+              activeTab === id ? 'bg-violet-300 text-ink' : 'bg-[#0b0d13] text-muted hover:text-white'
+            }`}
+            key={id}
+            onClick={() => setActiveTab(id)}
+            type="button"
           >
-            <option value="all">Todas las rarezas</option>
-            {rarityOptions.map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
-          </select>
-        </label>
-        <button
-          aria-pressed={favoritesOnly}
-          className={`min-h-11 border-2 border-black px-4 text-xs font-black uppercase shadow-[0_3px_0_#000] ${
-            favoritesOnly ? 'bg-amber-200 text-ink' : 'bg-[#0b0d13] text-muted'
-          }`}
-          onClick={() => setFavoritesOnly((current) => !current)}
-          type="button"
+            <Icon aria-hidden="true" className="h-4 w-4" />
+            {label}
+          </button>
+        ))}
+        <Link
+          className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl border-2 border-black bg-[#0b0d13] px-3 text-xs font-black uppercase text-muted shadow-[0_2px_0_#000] hover:text-white sm:flex-none"
+          to="/profile?section=friends"
         >
-          Solo favoritas
-        </button>
-      </section>
+          Amigos
+        </Link>
+      </nav>
+
+      {activeTab === 'stats' && (
+        <section aria-label="Estadísticas de colección" className="mb-5 grid grid-cols-2 gap-2 rounded-2xl border-2 border-black bg-panel p-3 shadow-[0_4px_0_#000] sm:grid-cols-4 lg:grid-cols-7">
+          {rarityOptions.map((option) => (
+            <div className="rounded-xl border-2 border-black bg-[#0e1119] px-3 py-3" key={option.value}>
+              <p className="text-[9px] font-black uppercase tracking-wide text-muted">{option.label}</p>
+              <p className="mt-1 font-display text-xl font-black">{byRarity[option.value] ?? 0}</p>
+            </div>
+          ))}
+          <div className="rounded-xl border-2 border-black bg-[#0e1119] px-3 py-3">
+            <p className="text-[9px] font-black uppercase tracking-wide text-muted">Total</p>
+            <p className="mt-1 font-display text-xl font-black">{cards.length}</p>
+          </div>
+          <div className="rounded-xl border-2 border-black bg-[#0e1119] px-3 py-3">
+            <p className="text-[9px] font-black uppercase tracking-wide text-muted">Cartas duplicadas</p>
+            <p className="mt-1 font-display text-xl font-black">
+              {cards.filter((card) => duplicateCardIds.has(card.id)).length}
+            </p>
+          </div>
+        </section>
+      )}
+
+      {activeTab !== 'stats' && (
+        <section className="mb-5 grid gap-3 rounded-2xl border-2 border-black bg-panel p-3 shadow-[0_4px_0_#000]">
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <label className="relative min-w-0">
+              <span className="sr-only">Buscar por carta o serie</span>
+              <Search aria-hidden="true" className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+              <input
+                className="min-h-11 w-full min-w-0 rounded-xl border-2 border-black bg-[#0b0d13] pl-9 pr-3 text-sm text-white outline-none placeholder:text-muted focus:border-violet-300"
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Buscar personaje o serie"
+                value={query}
+              />
+            </label>
+            <button
+              aria-label="Actualizar colección"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border-2 border-black bg-[#0b0d13] px-4 text-xs font-black uppercase text-white shadow-[0_2px_0_#000] disabled:opacity-50"
+              disabled={loading}
+              onClick={() => void loadCollection()}
+              type="button"
+            >
+              <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              Actualizar
+            </button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label>
+              <span className="sr-only">Filtrar por rareza</span>
+              <select
+                className="min-h-11 w-full rounded-xl border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-white outline-none focus:border-violet-300"
+                onChange={(event) => setRarity(event.target.value as 'all' | CardRarity)}
+                value={rarity}
+              >
+                <option value="all">Todas las rarezas</option>
+                {rarityOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span className="sr-only">Filtrar por estado transferible</span>
+              <select
+                className="min-h-11 w-full rounded-xl border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-white outline-none focus:border-violet-300"
+                onChange={(event) => setInventoryFilter(event.target.value as InventoryFilter)}
+                value={inventoryFilter}
+              >
+                <option value="all">Todo el inventario</option>
+                <option value="tradeable">Intercambiables</option>
+                <option value="untradeable">Intransferibles</option>
+                <option value="duplicates">Duplicados</option>
+              </select>
+            </label>
+            <label>
+              <span className="sr-only">Ordenar colección</span>
+              <select
+                className="min-h-11 w-full rounded-xl border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-white outline-none focus:border-violet-300"
+                onChange={(event) => setSortBy(event.target.value as typeof sortBy)}
+                value={sortBy}
+              >
+                <option value="newest">Más recientes</option>
+                <option value="oldest">Más antiguas</option>
+                <option value="name">Nombre A-Z</option>
+                <option value="series">Serie A-Z</option>
+                <option value="rarity">Rareza</option>
+              </select>
+            </label>
+          </div>
+          <p aria-live="polite" className="text-[10px] font-bold text-muted">
+            {filteredCards.length} de {cards.length} carta(s)
+          </p>
+        </section>
+      )}
 
       {error && (
         <div className="mb-5 border-2 border-rose-950 bg-rose-950/40 p-4 text-sm text-rose-100">
@@ -170,15 +268,17 @@ export function CollectionPage() {
         </div>
       )}
 
-      {loading ? (
+      {activeTab === 'stats' ? null : loading ? (
         <div className="flex items-center justify-center gap-2 py-16 text-xs font-black uppercase tracking-wider text-muted">
           <LoaderCircle aria-hidden="true" className="h-5 w-5 animate-spin text-violet-200" />
           Cargando colección...
         </div>
       ) : filteredCards.length === 0 ? (
-        <div className="border-2 border-black bg-panel p-8 text-center shadow-[0_4px_0_#000]">
+        <div className="rounded-2xl border-2 border-black bg-panel p-8 text-center shadow-[0_4px_0_#000]">
           <p className="font-display text-lg font-black uppercase">
-            {cards.length === 0 ? 'Tu colección está vacía' : 'No hay resultados'}
+            {activeTab === 'favorites'
+              ? 'Aún no tienes favoritas'
+              : cards.length === 0 ? 'Tu colección está vacía' : 'No hay resultados'}
           </p>
           <p className="mt-2 text-xs leading-5 text-muted">
             {cards.length === 0
@@ -194,7 +294,7 @@ export function CollectionPage() {
               <button
                 aria-label={card.is_favorite ? `Quitar ${card.name} de favoritas` : `Marcar ${card.name} como favorita`}
                 aria-pressed={card.is_favorite}
-                className={`absolute right-2 top-2 z-10 grid h-8 w-8 place-items-center border-2 border-black shadow-[0_2px_0_#000] disabled:opacity-50 ${
+                className={`absolute right-2 top-2 z-10 grid h-8 w-8 place-items-center rounded-lg border-2 border-black shadow-[0_2px_0_#000] disabled:opacity-50 ${
                   card.is_favorite ? 'bg-amber-200 text-ink' : 'bg-[#0b0d13]/90 text-white'
                 }`}
                 disabled={updatingFavorite === card.userCardId}

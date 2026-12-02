@@ -77,7 +77,7 @@ function TicketRewards() {
   const walletFull = data.wallet.tickets >= 100
 
   return (
-    <section className="border-2 border-black bg-panel p-4 shadow-[0_4px_0_#000] sm:p-5">
+    <section className="rounded-2xl border-2 border-black bg-panel p-4 shadow-[0_4px_0_#000] sm:p-5">
       <div className="mb-4 flex items-center justify-between gap-3">
         <div>
           <p className="text-[10px] font-black uppercase tracking-[0.2em] text-violet-200">
@@ -91,10 +91,10 @@ function TicketRewards() {
       </div>
 
       <div className="grid gap-3">
-        <article className="border-2 border-black bg-[#0e1119] p-3.5">
+        <article className="rounded-xl border-2 border-black bg-[#0e1119] p-3.5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center border-2 border-black bg-amber-200 text-ink">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border-2 border-black bg-amber-200 text-ink">
                 <Ticket aria-hidden="true" className="h-5 w-5" />
               </span>
               <div>
@@ -111,7 +111,7 @@ function TicketRewards() {
             </span>
           </div>
           <button
-            className="mt-3 min-h-10 w-full border-2 border-black bg-amber-200 px-3 text-xs font-black text-ink shadow-[0_3px_0_#000] disabled:cursor-not-allowed disabled:opacity-40"
+            className="mt-3 min-h-10 w-full rounded-lg border-2 border-black bg-amber-200 px-3 text-xs font-black text-ink shadow-[0_3px_0_#000] disabled:cursor-not-allowed disabled:opacity-40"
             disabled={!dropReady || walletFull || claiming !== null}
             onClick={() => void claimTickets('drop')}
             type="button"
@@ -128,10 +128,10 @@ function TicketRewards() {
           </button>
         </article>
 
-        <article className="border-2 border-black bg-[#0e1119] p-3.5">
+        <article className="rounded-xl border-2 border-black bg-[#0e1119] p-3.5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center border-2 border-black bg-violet-300 text-ink">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border-2 border-black bg-violet-300 text-ink">
                 <Gift aria-hidden="true" className="h-5 w-5" />
               </span>
               <div>
@@ -144,7 +144,7 @@ function TicketRewards() {
             </span>
           </div>
           <button
-            className="mt-3 min-h-10 w-full border-2 border-black bg-violet-300 px-3 text-xs font-black text-ink shadow-[0_3px_0_#000] disabled:cursor-not-allowed disabled:opacity-40"
+            className="mt-3 min-h-10 w-full rounded-lg border-2 border-black bg-violet-300 px-3 text-xs font-black text-ink shadow-[0_3px_0_#000] disabled:cursor-not-allowed disabled:opacity-40"
             disabled={!dailyReady || walletFull || claiming !== null}
             onClick={() => void claimTickets('daily')}
             type="button"
@@ -196,7 +196,7 @@ function DailyQuests() {
   }
 
   return (
-    <section className="border-2 border-black bg-panel p-4 shadow-[0_4px_0_#000] sm:p-5">
+    <section className="rounded-2xl border-2 border-black bg-panel p-4 shadow-[0_4px_0_#000] sm:p-5">
       <div className="mb-4 flex items-end justify-between gap-2">
         <div>
           <p className="text-[10px] font-black uppercase tracking-[0.2em] text-violet-200">
@@ -215,7 +215,7 @@ function DailyQuests() {
           const progress = Math.min(quest.progress, quest.target)
           const complete = progress >= quest.target
           return (
-            <article className="border-2 border-black bg-[#0e1119] p-3.5" key={quest.id}>
+            <article className="rounded-xl border-2 border-black bg-[#0e1119] p-3.5" key={quest.id}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h3 className="truncate text-sm font-black">{quest.title}</h3>
@@ -307,7 +307,7 @@ export function HomePage() {
           {permanentBanner ? (
             <BannerShowcase banner={permanentBanner} />
           ) : (
-            <div className="border-2 border-black bg-panel p-6 text-sm text-muted shadow-[0_5px_0_#000]">
+            <div className="rounded-2xl border-2 border-black bg-panel p-6 text-sm text-muted shadow-[0_5px_0_#000]">
               El banner permanente aún no está configurado.
             </div>
           )}

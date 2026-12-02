@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
-import { ExternalLink, LoaderCircle, LockKeyhole, Pencil, Plus, Search, ShieldCheck, Trash2, Users, X } from 'lucide-react'
+import { CalendarDays, ExternalLink, LoaderCircle, LockKeyhole, Pencil, Plus, Search, ShieldCheck, Trash2, Users, X } from 'lucide-react'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
 import { useAuth } from '../../auth/useAuth'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
 import { AdminBannersPanel } from './AdminBannersPanel'
+import { AdminAdventCalendarPanel } from './AdminAdventCalendarPanel'
 
 type AdminCard = TradingCardData & {
   slug: string
@@ -736,6 +737,24 @@ export function AdminPage() {
         </span>
       </div>
 
+      {authorized === true && (
+        <nav aria-label="Accesos rápidos de administración" className="mb-6 flex flex-wrap gap-2">
+          <a
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-emerald-200 px-3 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000]"
+            href="#admin-advent-calendar"
+          >
+            <CalendarDays aria-hidden="true" className="h-4 w-4" />
+            Configurar Adviento
+          </a>
+          <a
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-panel px-3 text-xs font-black uppercase text-white shadow-[0_3px_0_#000]"
+            href="#admin-banners"
+          >
+            Banners
+          </a>
+        </nav>
+      )}
+
       {pageError && (
         <p className="mb-5 break-words border-2 border-rose-950 bg-rose-950/40 px-4 py-3 text-sm text-rose-100">
           {pageError}
@@ -1269,6 +1288,7 @@ export function AdminPage() {
         )}
       </section>
       {authorized === true && <AdminBannersPanel cards={cards} token={token} />}
+      {authorized === true && <AdminAdventCalendarPanel token={token} />}
 
       {editingCardId && (
         <div

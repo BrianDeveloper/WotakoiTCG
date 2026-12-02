@@ -129,7 +129,7 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
     !pulling
 
   return (
-    <article className="relative isolate overflow-hidden border-2 border-black bg-[#171b29] shadow-[0_6px_0_#000]">
+    <article className="relative isolate overflow-hidden rounded-2xl border-2 border-black bg-[#171b29] shadow-[0_6px_0_#000]">
       {banner.background_url && (
         <img
           alt=""
@@ -142,7 +142,7 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
       <div className="absolute -right-20 -top-20 -z-10 h-64 w-64 rounded-full bg-violet-400/10 blur-3xl" />
 
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-6 sm:pt-5">
-        <div className="inline-flex items-center gap-2 border-2 border-black bg-[#0b0d13]/80 px-2.5 py-1.5 text-[9px] font-black uppercase tracking-[0.18em] text-violet-100">
+        <div className="inline-flex items-center gap-2 rounded-full border-2 border-black bg-[#0b0d13]/80 px-2.5 py-1.5 text-[9px] font-black uppercase tracking-[0.18em] text-violet-100">
           <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
           {banner.kind === 'permanent' ? 'Siempre activo' : 'Banner limitado'}
         </div>
@@ -171,7 +171,7 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
         </div>
         <div className="flex w-full gap-2 sm:w-auto">
           <button
-            className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 border-2 border-black bg-panel px-3 text-[10px] font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-panel-raised disabled:opacity-60 sm:flex-none"
+            className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border-2 border-black bg-panel px-3 text-[10px] font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-panel-raised disabled:opacity-60 sm:flex-none"
             disabled={poolLoading}
             onClick={() => void togglePool()}
             type="button"
@@ -184,7 +184,7 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
             {poolOpen ? 'Cerrar pool' : 'Ver pool / rates'}
           </button>
           <button
-            className="min-h-10 flex-1 border-2 border-black bg-violet-300 px-4 text-[10px] font-black uppercase text-ink shadow-[0_3px_0_#000] hover:bg-violet-200 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+            className="min-h-10 flex-1 rounded-lg border-2 border-black bg-violet-300 px-4 text-[10px] font-black uppercase text-ink shadow-[0_3px_0_#000] hover:bg-violet-200 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
             disabled={!canPull}
             onClick={() => void pull()}
             type="button"

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { CalendarDays, ImagePlus, LoaderCircle, Palette, Save, UserRound } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useLocation } from 'react-router-dom'
+import { CalendarDays, ImagePlus, Link2, LoaderCircle, Pencil, Save, Upload, UserRound, X } from 'lucide-react'
 import { useAuth } from '../../auth/useAuth'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
 import { SocialPanel } from './SocialPanel'
-import { usePreferences } from './usePreferences'
 
 type ProfileData = {
   id: string
@@ -34,9 +34,33 @@ type ProfileResponse = {
 type ProfileForm = {
   display_name: string
   about_me: string
-  avatar_url: string
-  banner_url: string
   top_card_id: string
+}
+
+type ProfileImageTarget = 'avatar' | 'banner'
+type ProfileImageSource = 'url' | 'device'
+
+const profileMediaBucket = 'profile-media'
+const maxProfileImageBytes = 5 * 1024 * 1024
+const profileImageExtensions: Record<string, string> = {
+  'image/gif': 'gif',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+}
+
+function getOwnedProfileImagePath(imageUrl: string | null, userId: string) {
+  if (!imageUrl || !import.meta.env.VITE_SUPABASE_URL) return null
+  try {
+    const url = new URL(imageUrl)
+    const supabaseUrl = new URL(import.meta.env.VITE_SUPABASE_URL)
+    const publicPath = `/storage/v1/object/public/${profileMediaBucket}/`
+    if (url.origin !== supabaseUrl.origin || !url.pathname.startsWith(publicPath)) return null
+    const path = decodeURIComponent(url.pathname.slice(publicPath.length))
+    return path.startsWith(`${userId}/`) ? path : null
+  } catch {
+    return null
+  }
 }
 
 const rarityOptions: Array<{ value: CardRarity; label: string }> = [
@@ -47,34 +71,38 @@ const rarityOptions: Array<{ value: CardRarity; label: string }> = [
   { value: 'common', label: 'Común' },
 ]
 
-const accentOptions = [
-  { value: 'violet' as const, label: 'Violeta' },
-  { value: 'cyan' as const, label: 'Cian' },
-  { value: 'rose' as const, label: 'Rosa' },
-]
-
-const patternOptions = [
-  { value: 'grid' as const, label: 'Cuadrícula' },
-  { value: 'dots' as const, label: 'Puntos' },
-  { value: 'none' as const, label: 'Sin patrón' },
-]
-
 export function ProfilePage() {
   const { session } = useAuth()
+  const location = useLocation()
   const showToast = useToast()
   const token = session?.access_token ?? ''
   const [data, setData] = useState<ProfileResponse | null>(null)
   const [form, setForm] = useState<ProfileForm>({
     display_name: '',
     about_me: '',
-    avatar_url: '',
-    banner_url: '',
     top_card_id: '',
   })
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [preferencesOpen, setPreferencesOpen] = useState(false)
+  const [imageEditorOpen, setImageEditorOpen] = useState(false)
+  const [imageTarget, setImageTarget] = useState<ProfileImageTarget>('avatar')
+  const [imageSource, setImageSource] = useState<ProfileImageSource>('url')
+  const [imageUrl, setImageUrl] = useState('')
+  const [imageFile, setImageFile] = useState<File | null>(null)
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null)
+  const [imagePreviewFailed, setImagePreviewFailed] = useState(false)
+  const [savingImage, setSavingImage] = useState(false)
   const [error, setError] = useState('')
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const requestedSection = new URLSearchParams(location.search).get('section')
+
+  const closeImageEditor = useCallback(() => {
+    if (savingImage) return
+    setImageEditorOpen(false)
+    setImageFile(null)
+    setImagePreviewUrl(null)
+    setImagePreviewFailed(false)
+  }, [savingImage])
 
   const loadProfile = useCallback(async () => {
     setLoading(true)
@@ -85,8 +113,6 @@ export function ProfilePage() {
       setForm({
         display_name: result.profile.display_name,
         about_me: result.profile.about_me,
-        avatar_url: result.profile.avatar_url ?? '',
-        banner_url: result.profile.banner_url ?? '',
         top_card_id: result.profile.top_card_id ?? '',
       })
     } catch (loadError) {
@@ -101,6 +127,71 @@ export function ProfilePage() {
     void Promise.resolve().then(loadProfile)
   }, [loadProfile])
 
+  useEffect(() => {
+    if (!data || requestedSection !== 'friends') return
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById('profile-friends')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [data, requestedSection])
+
+  useEffect(() => {
+    if (!imageEditorOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeImageEditor()
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [closeImageEditor, imageEditorOpen])
+
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl)
+    }
+  }, [imagePreviewUrl])
+
+  const openImageEditor = () => {
+    setImageTarget('avatar')
+    setImageSource('url')
+    setImageUrl(data?.profile.avatar_url ?? '')
+    setImageFile(null)
+    setImagePreviewUrl(null)
+    setImagePreviewFailed(false)
+    setImageEditorOpen(true)
+  }
+
+  const selectImageTarget = (target: ProfileImageTarget) => {
+    setImageTarget(target)
+    setImageSource('url')
+    setImageUrl(target === 'avatar' ? data?.profile.avatar_url ?? '' : data?.profile.banner_url ?? '')
+    setImageFile(null)
+    setImagePreviewUrl(null)
+    setImagePreviewFailed(false)
+  }
+
+  const selectImageFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file) return
+    if (!profileImageExtensions[file.type]) {
+      setImageFile(null)
+      setImagePreviewUrl(null)
+      setImagePreviewFailed(false)
+      showToast('Elige una imagen PNG, JPG, WEBP o GIF.')
+      return
+    }
+    if (file.size > maxProfileImageBytes) {
+      setImageFile(null)
+      setImagePreviewUrl(null)
+      setImagePreviewFailed(false)
+      showToast('La imagen debe pesar 5 MB o menos.')
+      return
+    }
+    setImageFile(file)
+    setImagePreviewUrl(URL.createObjectURL(file))
+    setImagePreviewFailed(false)
+  }
+
   const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setSaving(true)
@@ -111,8 +202,6 @@ export function ProfilePage() {
         body: JSON.stringify({
           display_name: form.display_name,
           about_me: form.about_me,
-          avatar_url: form.avatar_url.trim() || null,
-          banner_url: form.banner_url.trim() || null,
           top_card_id: form.top_card_id || null,
         }),
       })
@@ -129,6 +218,88 @@ export function ProfilePage() {
       setError(saveError instanceof Error ? saveError.message : 'No se pudo guardar el perfil.')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const saveProfileImage = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!data || !session?.user.id) return
+    setSavingImage(true)
+    let uploadedPath: string | null = null
+    let storageClient: typeof import('../../lib/supabase').supabase | null = null
+    try {
+      let nextImageUrl = imageUrl.trim()
+      if (imageSource === 'device') {
+        const { supabase } = await import('../../lib/supabase')
+        storageClient = supabase
+        if (!imageFile || !storageClient) {
+          throw new Error('Selecciona una imagen y verifica la configuración de Supabase Storage.')
+        }
+        const extension = profileImageExtensions[imageFile.type]
+        if (!extension || imageFile.size > maxProfileImageBytes) {
+          throw new Error('La imagen debe ser PNG, JPG, WEBP o GIF y pesar 5 MB o menos.')
+        }
+        uploadedPath = `${session.user.id}/${imageTarget}/${crypto.randomUUID()}.${extension}`
+        const { error: uploadError } = await storageClient.storage
+          .from(profileMediaBucket)
+          .upload(uploadedPath, imageFile, {
+            cacheControl: '31536000',
+            contentType: imageFile.type,
+            upsert: false,
+          })
+        if (uploadError) throw uploadError
+        nextImageUrl = storageClient.storage.from(profileMediaBucket).getPublicUrl(uploadedPath).data.publicUrl
+      } else if (nextImageUrl) {
+        let parsedUrl: URL
+        try {
+          parsedUrl = new URL(nextImageUrl)
+        } catch {
+          throw new Error('Introduce una URL válida para la imagen.')
+        }
+        if (parsedUrl.protocol !== 'https:') {
+          throw new Error('La URL de la imagen debe comenzar con HTTPS.')
+        }
+      }
+
+      const field = imageTarget === 'avatar' ? 'avatar_url' : 'banner_url'
+      const oldImageUrl = data.profile[field]
+      const response = await apiRequest<{ profile: ProfileData }>('/api/profile/me', token, {
+        method: 'PATCH',
+        body: JSON.stringify({ [field]: nextImageUrl || null }),
+      })
+      setData((current) => current
+        ? { ...current, profile: response.profile }
+        : current)
+      setImageEditorOpen(false)
+      setImageFile(null)
+      setImagePreviewUrl(null)
+      showToast(imageTarget === 'avatar' ? 'Avatar actualizado.' : 'Banner actualizado.')
+
+      const oldPath = getOwnedProfileImagePath(oldImageUrl, session.user.id)
+      if (oldPath && oldPath !== uploadedPath) {
+        try {
+          if (!storageClient) storageClient = (await import('../../lib/supabase')).supabase
+          if (storageClient) {
+            const { error: removeError } = await storageClient.storage.from(profileMediaBucket).remove([oldPath])
+            if (removeError) console.error('Unable to remove the previous profile image.', removeError)
+          }
+        } catch (removeError) {
+          console.error('Unable to remove the previous profile image.', removeError)
+        }
+      }
+    } catch (saveError) {
+      if (uploadedPath && storageClient) {
+        try {
+          const { error: cleanupError } = await storageClient.storage.from(profileMediaBucket).remove([uploadedPath])
+          if (cleanupError) console.error('Unable to clean up the failed profile image upload.', cleanupError)
+        } catch (cleanupError) {
+          console.error('Unable to clean up the failed profile image upload.', cleanupError)
+        }
+      }
+      console.error('Unable to update profile image.', saveError)
+      showToast(saveError instanceof Error ? saveError.message : 'No se pudo actualizar la imagen.')
+    } finally {
+      setSavingImage(false)
     }
   }
 
@@ -156,9 +327,16 @@ export function ProfilePage() {
     )
   }
 
+  const activeProfileImage = imageTarget === 'avatar'
+    ? data.profile.avatar_url
+    : data.profile.banner_url
+  const imagePreview = imageSource === 'device'
+    ? imageFile ? imagePreviewUrl : activeProfileImage
+    : imageUrl
+
   return (
     <div className="mx-auto w-full max-w-6xl">
-      <div className="relative mb-6 overflow-hidden border-2 border-black bg-panel shadow-[0_6px_0_#000]">
+      <div className="relative mb-6 overflow-hidden rounded-2xl border-2 border-black bg-panel shadow-[0_6px_0_#000]">
         <div
           className="relative h-40 bg-[#1a2030] bg-cover bg-center sm:h-52"
           style={data.profile.banner_url ? { backgroundImage: `linear-gradient(#0b0d1366,#0b0d13aa), url("${data.profile.banner_url}")` } : undefined}
@@ -182,16 +360,16 @@ export function ProfilePage() {
               </h1>
               <p className="mt-1 truncate text-xs font-bold text-violet-200">@{data.profile.handle}</p>
             </div>
-            <button
-              aria-expanded={preferencesOpen}
-              className="ml-auto inline-flex min-h-9 shrink-0 items-center gap-1.5 border-2 border-black bg-panel px-2.5 text-[9px] font-black uppercase text-white shadow-[0_3px_0_#000] sm:px-3 sm:text-[10px]"
-              onClick={() => setPreferencesOpen((current) => !current)}
-              type="button"
-            >
-              <Palette aria-hidden="true" className="h-3.5 w-3.5" />
-              Preferencias
-            </button>
           </div>
+          <button
+            aria-label="Editar avatar o banner"
+            className="absolute right-3 top-3 z-10 grid h-10 w-10 place-items-center rounded-full border-2 border-black bg-panel text-white shadow-[0_3px_0_#000] hover:bg-panel-raised"
+            onClick={openImageEditor}
+            title="Editar avatar o banner"
+            type="button"
+          >
+            <Pencil aria-hidden="true" className="h-4 w-4" />
+          </button>
         </div>
         <div className="grid grid-cols-2 gap-3 border-t-2 border-black bg-[#0e1119] px-4 py-3 text-[10px] font-bold text-muted sm:grid-cols-3 sm:px-6">
           <span className="inline-flex items-center gap-1.5">
@@ -203,17 +381,15 @@ export function ProfilePage() {
         </div>
       </div>
 
-      {preferencesOpen && <PreferencesPanel />}
-
       {error && (
         <p className="mb-5 border-2 border-rose-950 bg-rose-950/40 px-4 py-3 text-sm text-rose-100">
           {error}
         </p>
       )}
 
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.7fr)] xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_240px]">
         <form
-          className="grid gap-5 border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000] sm:p-5"
+          className="grid content-start gap-5 rounded-2xl border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000] sm:p-5"
           onSubmit={(event) => void saveProfile(event)}
         >
           <div>
@@ -240,28 +416,6 @@ export function ProfilePage() {
               value={form.about_me}
             />
           </label>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-              Avatar (HTTPS)
-              <input
-                className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-xs font-medium normal-case text-white outline-none focus:border-violet-300"
-                onChange={(event) => setForm((current) => ({ ...current, avatar_url: event.target.value }))}
-                placeholder="https://..."
-                type="url"
-                value={form.avatar_url}
-              />
-            </label>
-            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-              Banner personal (HTTPS)
-              <input
-                className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-xs font-medium normal-case text-white outline-none focus:border-violet-300"
-                onChange={(event) => setForm((current) => ({ ...current, banner_url: event.target.value }))}
-                placeholder="https://..."
-                type="url"
-                value={form.banner_url}
-              />
-            </label>
-          </div>
           <label className="text-[10px] font-black uppercase tracking-wider text-muted">
             Carta fijada
             <select
@@ -287,13 +441,13 @@ export function ProfilePage() {
           </button>
         </form>
 
-        <aside className="grid gap-5">
-          <section className="border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000]">
+        <div className="grid gap-5 xl:contents">
+          <section className="rounded-2xl border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000]">
             <p className="text-[10px] font-black uppercase tracking-[0.2em] text-violet-200">Estadísticas</p>
             <h2 className="mt-1 font-display text-xl font-black uppercase">Colección</h2>
             <div className="mt-4 grid gap-2">
               {rarityOptions.map((option) => (
-                <div className="flex items-center justify-between border-2 border-black bg-[#0e1119] px-3 py-2" key={option.value}>
+                <div className="flex items-center justify-between rounded-xl border-2 border-black bg-[#0e1119] px-3 py-2" key={option.value}>
                   <span className="text-xs font-bold text-muted">{option.label}</span>
                   <span className="text-sm font-black tabular-nums">{data.stats.collectionByRarity[option.value] ?? 0}</span>
                 </div>
@@ -301,14 +455,14 @@ export function ProfilePage() {
             </div>
           </section>
 
-          <section className="border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000]">
+          <section className="rounded-2xl border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000]">
             <p className="text-[10px] font-black uppercase tracking-[0.2em] text-violet-200">Destacada</p>
             <h2 className="mt-1 font-display text-xl font-black uppercase">Top card</h2>
             <div className="mt-4 flex justify-center">
               {data.topCard ? (
                 <TradingCard card={data.topCard} compact />
               ) : (
-                <div className="grid aspect-[2/3] w-full max-w-[190px] place-items-center border-2 border-dashed border-black bg-[#0e1119] text-center text-xs font-bold text-muted">
+                <div className="grid aspect-[2/3] w-full max-w-[190px] place-items-center rounded-xl border-2 border-dashed border-black bg-[#0e1119] text-center text-xs font-bold text-muted">
                   <div>
                     <ImagePlus aria-hidden="true" className="mx-auto mb-2 h-6 w-6 text-violet-200" />
                     Elige una carta de tu colección
@@ -317,8 +471,187 @@ export function ProfilePage() {
               )}
             </div>
           </section>
-        </aside>
+        </div>
       </div>
+
+      {imageEditorOpen && (
+        <div
+          className="fixed inset-0 z-[100] grid place-items-center overflow-y-auto bg-black/80 p-4 backdrop-blur-sm"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeImageEditor()
+          }}
+          role="presentation"
+        >
+          <section
+            aria-labelledby="profile-image-dialog-title"
+            aria-modal="true"
+            className="my-auto w-full max-w-xl overflow-hidden rounded-2xl border-2 border-black bg-panel shadow-[0_8px_0_#000]"
+            role="dialog"
+          >
+            <header className="flex items-center justify-between gap-3 border-b-2 border-black px-4 py-3 sm:px-5">
+              <div>
+                <p className="text-[9px] font-black uppercase tracking-[0.2em] text-violet-200">Personaliza tu perfil</p>
+                <h2 className="mt-1 font-display text-xl font-black uppercase" id="profile-image-dialog-title">
+                  Editar imágenes
+                </h2>
+              </div>
+              <button
+                aria-label="Cerrar editor de imágenes"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-black bg-[#0b0d13] text-muted hover:text-white disabled:opacity-50"
+                disabled={savingImage}
+                onClick={closeImageEditor}
+                type="button"
+              >
+                <X aria-hidden="true" className="h-4 w-4" />
+              </button>
+            </header>
+
+            <form className="grid gap-4 p-4 sm:p-5" onSubmit={(event) => void saveProfileImage(event)}>
+              <div aria-label="Imagen a editar" className="grid grid-cols-2 gap-2" role="group">
+                {([
+                  { value: 'avatar', label: 'Avatar' },
+                  { value: 'banner', label: 'Banner' },
+                ] as const).map((option) => (
+                  <button
+                    aria-pressed={imageTarget === option.value}
+                    className={`min-h-10 rounded-xl border-2 border-black px-3 text-xs font-black uppercase shadow-[0_2px_0_#000] ${
+                      imageTarget === option.value ? 'bg-violet-300 text-ink' : 'bg-[#0b0d13] text-muted'
+                    }`}
+                    key={option.value}
+                    onClick={() => selectImageTarget(option.value)}
+                    type="button"
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+
+              <div aria-label="Origen de imagen" className="flex flex-wrap gap-2" role="group">
+                <button
+                  aria-pressed={imageSource === 'url'}
+                  className={`inline-flex min-h-9 flex-1 items-center justify-center gap-2 rounded-xl border-2 border-black px-3 text-[10px] font-black uppercase ${
+                    imageSource === 'url' ? 'bg-panel-raised text-white' : 'bg-[#0b0d13] text-muted'
+                  }`}
+                  onClick={() => {
+                    setImageSource('url')
+                    setImageFile(null)
+                    setImagePreviewUrl(null)
+                    setImagePreviewFailed(false)
+                  }}
+                  type="button"
+                >
+                  <Link2 aria-hidden="true" className="h-3.5 w-3.5" />
+                  URL externa
+                </button>
+                <button
+                  aria-pressed={imageSource === 'device'}
+                  className={`inline-flex min-h-9 flex-1 items-center justify-center gap-2 rounded-xl border-2 border-black px-3 text-[10px] font-black uppercase ${
+                    imageSource === 'device' ? 'bg-panel-raised text-white' : 'bg-[#0b0d13] text-muted'
+                  }`}
+                  onClick={() => {
+                    setImageSource('device')
+                    setImageFile(null)
+                    setImagePreviewUrl(null)
+                    setImagePreviewFailed(false)
+                  }}
+                  type="button"
+                >
+                  <Upload aria-hidden="true" className="h-3.5 w-3.5" />
+                  Subir desde dispositivo
+                </button>
+              </div>
+
+              {imageSource === 'url' ? (
+                <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                  URL segura (HTTPS)
+                  <input
+                    autoComplete="url"
+                    className="mt-2 min-h-11 w-full rounded-xl border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
+                    onChange={(event) => {
+                      setImageUrl(event.target.value)
+                      setImagePreviewFailed(false)
+                    }}
+                    placeholder="https://..."
+                    type="url"
+                    value={imageUrl}
+                  />
+                </label>
+              ) : (
+                <div className="rounded-xl border-2 border-black bg-[#0b0d13] p-3">
+                  <input
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="sr-only"
+                    onChange={selectImageFile}
+                    ref={fileInputRef}
+                    type="file"
+                  />
+                  <button
+                    className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border-2 border-black bg-violet-300 px-3 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000]"
+                    onClick={() => fileInputRef.current?.click()}
+                    type="button"
+                  >
+                    <ImagePlus aria-hidden="true" className="h-4 w-4" />
+                    {imageFile ? 'Elegir otra imagen' : 'Elegir imagen del dispositivo'}
+                  </button>
+                  <p className="mt-2 text-[10px] leading-4 text-muted">
+                    PNG, JPG, WEBP o GIF · máximo 5 MB
+                  </p>
+                  {imageFile && (
+                    <p className="mt-1 truncate text-[10px] font-bold text-white" title={imageFile.name}>
+                      {imageFile.name}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="rounded-xl border-2 border-black bg-[#0b0d13] p-3">
+                <p className="mb-2 text-[9px] font-black uppercase tracking-wider text-muted">Vista previa</p>
+                <div className={`mx-auto grid place-items-center overflow-hidden border-2 border-black bg-panel ${
+                  imageTarget === 'avatar'
+                    ? 'aspect-square w-28 rounded-full'
+                    : 'aspect-[3/1] w-full rounded-xl'
+                }`}>
+                  {imagePreview && !imagePreviewFailed ? (
+                    <img
+                      alt={`Vista previa de ${imageTarget === 'avatar' ? 'avatar' : 'banner'}`}
+                      className="h-full w-full object-cover"
+                      onError={() => setImagePreviewFailed(true)}
+                      referrerPolicy="no-referrer"
+                      src={imagePreview}
+                    />
+                  ) : (
+                    <span className="px-3 text-center text-[10px] font-bold text-muted">
+                      {imagePreview ? 'No se pudo cargar esta imagen.' : 'Sin imagen seleccionada'}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-2 border-t-2 border-black pt-4">
+                <button
+                  className="min-h-10 rounded-xl border-2 border-black bg-[#0b0d13] px-4 text-xs font-black uppercase text-muted"
+                  disabled={savingImage}
+                  onClick={closeImageEditor}
+                  type="button"
+                >
+                  Cancelar
+                </button>
+                <button
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border-2 border-black bg-emerald-200 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000] disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={savingImage || (imageSource === 'device' && !imageFile)}
+                  type="submit"
+                >
+                  {savingImage
+                    ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
+                    : <Save aria-hidden="true" className="h-4 w-4" />}
+                  {savingImage ? 'Guardando...' : 'Guardar imagen'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
       {session?.user.id && (
         <SocialPanel
           onInventoryChanged={() => void loadProfile()}
@@ -328,54 +661,5 @@ export function ProfilePage() {
         />
       )}
     </div>
-  )
-}
-
-function PreferencesPanel() {
-  const { accent, pattern, updatePreferences } = usePreferences()
-  return (
-    <section className="mb-5 grid gap-4 border-2 border-black bg-panel p-4 shadow-[0_4px_0_#000] sm:grid-cols-2">
-      <div>
-        <p className="text-[10px] font-black uppercase tracking-[0.18em] text-violet-200">Apariencia</p>
-        <h2 className="mt-1 font-display text-lg font-black uppercase">Acento de interfaz</h2>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {accentOptions.map((option) => (
-            <button
-              aria-pressed={accent === option.value}
-              className={`min-h-9 border-2 border-black px-3 text-xs font-black ${
-                accent === option.value ? 'bg-violet-300 text-ink' : 'bg-[#0b0d13] text-muted'
-              }`}
-              key={option.value}
-              onClick={() => updatePreferences({ accent: option.value })}
-              type="button"
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div>
-        <p className="text-[10px] font-black uppercase tracking-[0.18em] text-violet-200">Fondo general</p>
-        <h2 className="mt-1 font-display text-lg font-black uppercase">Patrón</h2>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {patternOptions.map((option) => (
-            <button
-              aria-pressed={pattern === option.value}
-              className={`min-h-9 border-2 border-black px-3 text-xs font-black ${
-                pattern === option.value ? 'bg-violet-300 text-ink' : 'bg-[#0b0d13] text-muted'
-              }`}
-              key={option.value}
-              onClick={() => updatePreferences({ pattern: option.value })}
-              type="button"
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-        <p className="mt-2 text-[9px] leading-4 text-muted">
-          Los patrones se aplican solo al fondo de la app; el marco de rareza de las cartas no cambia.
-        </p>
-      </div>
-    </section>
   )
 }

@@ -12,6 +12,8 @@ import { MarketPage } from './features/market/MarketPage'
 import { MinigamesPage } from './features/minigames/MinigamesPage'
 import { PreferencesProvider } from './features/profile/PreferencesProvider'
 import { ProfilePage } from './features/profile/ProfilePage'
+import { PreferencesPage } from './features/profile/PreferencesPage'
+import { AdventCalendarPage } from './features/advent/AdventCalendarPage'
 
 function AppRoutes() {
   const { session, loading } = useAuth()
@@ -69,6 +71,18 @@ function AppRoutes() {
         }
       />
       <Route
+        path="/advent-calendar"
+        element={
+          session ? (
+            <AppShell>
+              <AdventCalendarPage />
+            </AppShell>
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+      <Route
         path="/market"
         element={
           session ? (
@@ -86,6 +100,18 @@ function AppRoutes() {
           session ? (
             <AppShell>
               <ProfilePage />
+            </AppShell>
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+      <Route
+        path="/preferences"
+        element={
+          session ? (
+            <AppShell>
+              <PreferencesPage />
             </AppShell>
           ) : (
             <Navigate to="/login" replace />

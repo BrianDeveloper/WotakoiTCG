@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { requireAdmin } from '../middleware/requireAdmin.js'
 import { supabaseAdmin } from '../lib/supabaseAdmin.js'
+import { env } from '../config/env.js'
 
 const raritySchema = z.enum(['common', 'rare', 'epic', 'legendary', 'mythic'])
 const httpsUrlSchema = z
@@ -58,6 +59,47 @@ const bannerRatesSchema = z
     }
   })
 
+function isAllowedCalendarImageUrl(value: string) {
+  try {
+    const url = new URL(value)
+    if (url.username || url.password) return false
+    if (url.protocol === 'https:') return true
+    const supabaseUrl = new URL(env.SUPABASE_URL)
+    return url.protocol === 'http:' &&
+      supabaseUrl.protocol === 'http:' &&
+      url.origin === supabaseUrl.origin
+  } catch {
+    return false
+  }
+}
+
+const calendarDaySchema = z.object({
+  day_of_month: z.number().int().min(1).max(31),
+  reward_tickets: z.number().int().min(0).max(100),
+  reward_coins: z.number().int().min(0).max(1_000_000),
+  background_url: z.string().url()
+    .refine(isAllowedCalendarImageUrl, 'Image URLs must use HTTPS or the configured local Supabase URL.')
+    .nullable(),
+}).strict().refine(
+  (day) => day.reward_tickets > 0 || day.reward_coins > 0,
+  'Each day must grant tickets, coins, or both.',
+)
+
+const adventCalendarConfigSchema = z.object({
+  days: z.array(calendarDaySchema).length(31),
+}).superRefine(({ days }, context) => {
+  const dayNumbers = new Set(days.map((day) => day.day_of_month))
+  if (dayNumbers.size !== 31) {
+    context.addIssue({ code: 'custom', message: 'Each calendar day must appear exactly once.', path: ['days'] })
+    return
+  }
+  for (let day = 1; day <= 31; day += 1) {
+    if (!dayNumbers.has(day)) {
+      context.addIssue({ code: 'custom', message: `Calendar day ${day} is missing.`, path: ['days'] })
+    }
+  }
+})
+
 const bannerInputSchema = z
   .object({
     slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
@@ -99,6 +141,89 @@ adminRouter.use(requireAdmin)
 
 adminRouter.get('/me', (_request, response) => {
   response.json({ isAdmin: true })
+})
+
+adminRouter.get('/advent-calendar', async (_request, response) => {
+  const eventYear = new Date().getUTCFullYear()
+  const [rewards, claims] = await Promise.all([
+    supabaseAdmin
+      .from('advent_calendar_rewards')
+      .select('day_of_month, reward_tickets, reward_coins, background_url')
+      .order('day_of_month'),
+    supabaseAdmin
+      .from('advent_calendar_claims')
+      .select('day_of_month')
+      .eq('event_year', eventYear),
+  ])
+
+  if (rewards.error || claims.error) {
+    console.error('Unable to load advent calendar configuration.', rewards.error ?? claims.error)
+    response.status(500).json({ error: 'Unable to load the advent calendar configuration.' })
+    return
+  }
+  if (rewards.data.length !== 31 || rewards.data.some((day, index) => day.day_of_month !== index + 1)) {
+    console.error('Advent calendar configuration does not contain all 31 days.')
+    response.status(500).json({ error: 'The advent calendar configuration is incomplete.' })
+    return
+  }
+  const lockedDays = new Set(claims.data.map((claim) => claim.day_of_month))
+  response.json({
+    days: rewards.data.map((day) => ({
+      ...day,
+      reward_locked: lockedDays.has(day.day_of_month),
+    })),
+  })
+})
+
+adminRouter.put('/advent-calendar', async (request, response) => {
+  const parsed = adventCalendarConfigSchema.safeParse(request.body)
+  if (!parsed.success) {
+    response.status(400).json({
+      error: 'Invalid advent calendar configuration.',
+      details: parsed.error.flatten(),
+    })
+    return
+  }
+
+  const eventYear = new Date().getUTCFullYear()
+  const { data: claims, error: claimsError } = await supabaseAdmin
+    .from('advent_calendar_claims')
+    .select('day_of_month')
+    .eq('event_year', eventYear)
+  if (claimsError) {
+    console.error('Unable to validate advent calendar reward edits.', claimsError)
+    response.status(500).json({ error: 'Unable to validate reward edit permissions.' })
+    return
+  }
+  const lockedDays = new Set(claims.map((claim) => claim.day_of_month))
+
+  const { data, error } = await supabaseAdmin
+    .from('advent_calendar_rewards')
+    .upsert(parsed.data.days, { onConflict: 'day_of_month' })
+    .select('day_of_month, reward_tickets, reward_coins, background_url')
+
+  if (error) {
+    if (error.code === 'P0001') {
+      response.status(409).json({
+        error: 'No se pueden cambiar los premios de un día después de que ya fue reclamado este año.',
+      })
+      return
+    }
+    console.error('Unable to save advent calendar configuration.', error)
+    response.status(500).json({ error: 'Unable to save the advent calendar configuration.' })
+    return
+  }
+  if (data.length !== 31) {
+    console.error('Advent calendar update did not return all 31 days.')
+    response.status(500).json({ error: 'The saved advent calendar configuration is incomplete.' })
+    return
+  }
+  response.json({
+    days: data.map((day) => ({
+      ...day,
+      reward_locked: lockedDays.has(day.day_of_month),
+    })),
+  })
 })
 
 adminRouter.get('/cards', async (_request, response) => {

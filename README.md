@@ -12,7 +12,8 @@ Base de la aplicación de cartas para Web y Android.
 
 Incluye Inicio con banners, tasas y misiones diarias; herramientas de catálogo y
 configuración de banners para administradores; colección con favoritos; mercado
-con ventas directas y subastas; perfil editable con preferencias locales; y un
+con ventas directas y subastas; perfil editable y una vista independiente de
+Preferencias para personalizar el acento y el patrón general de la interfaz; y un
 panel social con amistades, intercambios y regalos de cartas. Las operaciones
 económicas y sociales dependen de funciones transaccionales de PostgreSQL.
 
@@ -21,7 +22,10 @@ Memorama y Trivia están conectados a la API y al esquema local. Las suites
 pgTAP de comercio (17 casos) y minijuegos (34 casos) pasan, al igual que el
 lint del esquema y los builds de cliente y servidor. Aún falta validar los
 flujos completos desde la interfaz con una sesión autenticada antes de
-desplegar. El baseline actual se aplicó al proyecto remoto WotakoiTCG.
+desplegar. El calendario de adviento anual ofrece 31 recompensas compartidas,
+con casillas recuperables durante diciembre y reclamos validados
+transaccionalmente por usuario. El panel de Admin permite ajustar los premios
+de cada día y sus fondos por URL o mediante imágenes subidas a Storage.
 
 El `.env` existente en la raíz se conserva y no se versiona. `SUPABASE_SERVICE_ROLE_KEY`
 y `DATABASE_URL` son exclusivamente del servidor; solo las variables `VITE_*` se
@@ -74,6 +78,13 @@ al repositorio.
 El primer inicio de sesión crea automáticamente el perfil y la billetera mediante
 el trigger definido en el esquema.
 
+En el perfil, el botón de lápiz permite cambiar el avatar y el banner mediante
+una URL HTTPS o subiendo una imagen PNG, JPG, WEBP o GIF de hasta 5 MB. Para
+habilitar las subidas, aplica la migración
+`supabase/migrations/20261202100000_profile_media_storage.sql`; el bucket es
+público para mostrar las imágenes y las políticas limitan la carga y eliminación
+de archivos al directorio del usuario autenticado.
+
 ## Primer administrador
 
 Después de iniciar sesión una vez, usa el ID de tu usuario de `auth.users` para
@@ -107,8 +118,13 @@ terminó sin errores. La validación encontró y corrigió una referencia
 ambigua en `create_trade_offer`; el lint posterior quedó limpio. Las tablas
 públicas tienen RLS habilitado y no hay tablas de sobres ni Roleplay.
 
-`supabase/migrations/20261202005356_initial_schema.sql` es la migración inicial
-para recrear ese baseline local; mantenla sincronizada con `schema.sql`.
+`supabase/migrations/20261202005356_initial_schema.sql` recrea la base inicial.
+Para bases ya creadas, aplica las migraciones incrementales en orden
+cronológico. Entre ellas,
+`supabase/migrations/20261202110000_advent_calendar.sql` para instalar las
+recompensas, el historial y la operación atómica de reclamo del calendario, y
+`supabase/migrations/20261202120000_advent_calendar_media.sql` para habilitar
+los fondos subidos, limitados a administradores.
 **Nada se ha aplicado a la base remota.** Antes de desplegar, valida los
 flujos completos de interfaz/API con una sesión autenticada y revisa el plan
 de migración para cualquier base que no esté vacía.
