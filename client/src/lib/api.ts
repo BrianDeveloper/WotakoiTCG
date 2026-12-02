@@ -21,3 +21,29 @@ export async function apiRequest<T>(
   }
   return payload
 }
+
+export async function apiBlobRequest(
+  path: string,
+  token: string,
+  options: RequestInit = {},
+): Promise<Blob> {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    ...options,
+    headers: {
+      ...options.headers,
+      authorization: `Bearer ${token}`,
+    },
+  })
+
+  if (!response.ok) {
+    let message = `Request failed with status ${response.status}.`
+    try {
+      const payload = (await response.json()) as { error?: string }
+      if (payload.error) message = payload.error
+    } catch {
+      // Ignore non-JSON error body
+    }
+    throw new Error(message)
+  }
+  return response.blob()
+}

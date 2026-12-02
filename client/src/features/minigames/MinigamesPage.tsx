@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft,
   Brain,
   CircleHelp,
+  Clock,
   Eye,
   Gamepad2,
   LoaderCircle,
@@ -13,7 +14,7 @@ import {
 import { useAuth } from '../../auth/useAuth'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
 import { useToast } from '../../components/toast/useToast'
-import { apiRequest } from '../../lib/api'
+import { apiBlobRequest, apiRequest } from '../../lib/api'
 import { useHomeData } from '../home/useHomeData'
 
 type GameCode = 'guess_character' | 'silhouette_express' | 'memory' | 'series_trivia'
@@ -39,7 +40,8 @@ type GameSession = {
   sessionId: string
   publicState: Record<string, unknown>
   state: Record<string, unknown>
-  isPractice: boolean
+  expiresAt: string
+  serverNow: string
 }
 
 type RevealedCard = {
@@ -56,14 +58,19 @@ type RevealedCard = {
 type GameActionResult = {
   complete?: boolean
   correct?: boolean
+  failed?: boolean
+  timedOut?: boolean
   ignored?: boolean
   matched?: boolean
   attempts?: number
+  moves?: number
   hint?: string
+  hints?: string[]
+  guesses?: string[]
   answer?: string
+  seriesName?: string
   score?: number
   coinsAwarded?: number
-  practice?: boolean
   round?: number
   challenge?: Record<string, unknown>
   revealed?: RevealedCard[]
@@ -75,6 +82,7 @@ type GameDefinition = {
   code: GameCode
   title: string
   description: string
+  instructions: string
   icon: typeof Gamepad2
 }
 
@@ -83,27 +91,43 @@ const gameDefinitions: GameDefinition[] = [
     code: 'guess_character',
     title: 'Adivina el personaje',
     description: 'Descubre quién es con cinco intentos y pistas progresivas.',
+    instructions:
+      'Observa la imagen ampliada e intenta adivinar el personaje en hasta 5 intentos. Cada fallo amplía el encuadre y desbloquea una pista progresiva (serie, inicial, longitud y patrón). Ganas hasta 120 monedas según tu rapidez.',
     icon: Eye,
   },
   {
     code: 'silhouette_express',
     title: 'Silueta Express',
-    description: 'Tres rondas rápidas. Cada acierto suma veinte monedas.',
+    description: 'Tres rondas diarias en negativo. Cada acierto suma 20 monedas.',
+    instructions:
+      'Identifica a 3 personajes diarios mostrados en negativo, uno por ronda. Cada respuesta correcta suma 20 monedas (hasta 60 monedas en total).',
     icon: Sparkles,
   },
   {
     code: 'memory',
     title: 'Memorama',
-    description: 'Encuentra las seis parejas en un tablero de 4 × 3.',
+    description: 'Completa el 4 × 3 en menos de 3 min. Hasta 50 monedas según movimientos.',
+    instructions:
+      'Encuentra las 6 parejas de cartas en el tablero de 4 × 3 antes de que termine el límite de 3 minutos. Cuantos menos movimientos necesites, mayor será tu recompensa; si el tiempo se agota, pierdes la partida diaria.',
     icon: Brain,
   },
   {
     code: 'series_trivia',
     title: 'Trivia de series',
-    description: 'Responde cinco preguntas para ganar monedas.',
+    description: 'Cinco preguntas de series distintas para ganar monedas.',
+    instructions:
+      'Responde 5 preguntas consecutivas sobre personajes de 5 series diferentes eligiendo la serie correcta entre 4 opciones. Cada acierto suma 10 monedas (hasta 50 monedas).',
     icon: CircleHelp,
   },
 ]
+
+const memoryRewardTiers = [
+  { label: '≤ 8 movs', coins: 50 },
+  { label: '9–10 movs', coins: 40 },
+  { label: '11–13 movs', coins: 30 },
+  { label: '14–16 movs', coins: 20 },
+  { label: '17+ movs', coins: 10 },
+] as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -111,6 +135,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function getString(value: unknown) {
   return typeof value === 'string' ? value : ''
+}
+
+function getStringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : []
 }
 
 function getRecordArray(value: unknown): Array<Record<string, unknown>> {
@@ -121,6 +151,13 @@ function getNumberArray(value: unknown): number[] {
   return Array.isArray(value)
     ? value.filter((item): item is number => typeof item === 'number' && Number.isInteger(item))
     : []
+}
+
+function formatCountdown(seconds: number) {
+  const safe = Math.max(0, Math.floor(seconds))
+  const mins = Math.floor(safe / 60)
+  const secs = safe % 60
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
 }
 
 function parseRevealedCards(value: unknown): RevealedCard[] {
@@ -185,6 +222,105 @@ function makeMemoryCard(card: RevealedCard['card']): TradingCardData {
   }
 }
 
+function ProtectedChallengeCanvas({
+  path,
+  token,
+  label,
+}: {
+  path: string
+  token: string
+  label: string
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const [loadedPath, setLoadedPath] = useState('')
+  const [errorMessage, setErrorMessage] = useState('')
+
+  useEffect(() => {
+    if (!path || !token) return
+    const controller = new AbortController()
+    let active = true
+
+    const drawBlob = async () => {
+      try {
+        const blob = await apiBlobRequest(path, token, { signal: controller.signal })
+        if (!active) return
+
+        const canvas = canvasRef.current
+        if (!canvas) return
+        const context = canvas.getContext('2d')
+        if (!context) return
+
+        const bitmap = await createImageBitmap(blob)
+        if (!active) {
+          bitmap.close()
+          return
+        }
+        canvas.width = bitmap.width
+        canvas.height = bitmap.height
+        context.clearRect(0, 0, bitmap.width, bitmap.height)
+        context.drawImage(bitmap, 0, 0)
+        bitmap.close()
+        setErrorMessage('')
+        setLoadedPath(path)
+      } catch (err) {
+        if (!active || controller.signal.aborted) return
+        console.error('Unable to render protected challenge image.', err)
+        setErrorMessage('No se pudo cargar la imagen del reto.')
+        setLoadedPath(path)
+      }
+    }
+
+    void drawBlob()
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [path, token])
+
+  const isLoading = loadedPath !== path
+
+  return (
+    <article
+      aria-label={label}
+      className="relative isolate flex aspect-[2/3] w-full select-none flex-col overflow-hidden rounded-2xl border-2 border-black bg-[#0b0d13] shadow-[0_4px_0_#000,0_0_18px_rgba(125,211,252,0.22)]"
+      data-trading-card
+      draggable={false}
+      onContextMenu={(event) => event.preventDefault()}
+      onDragStart={(event) => event.preventDefault()}
+      style={{ WebkitUserSelect: 'none', userSelect: 'none' }}
+    >
+      <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-[14px] border-2 border-sky-300 bg-[#121622]">
+        <div className="h-1.5 w-full shrink-0 bg-sky-300" />
+        <div className="relative min-h-0 flex-1 overflow-hidden bg-[#1a2030]">
+          <canvas
+            aria-label={label}
+            className="pointer-events-none block h-full w-full select-none object-cover object-top"
+            draggable={false}
+            ref={canvasRef}
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 z-10 select-none"
+            draggable={false}
+            onContextMenu={(event) => event.preventDefault()}
+            onDragStart={(event) => event.preventDefault()}
+          />
+          {isLoading && (
+            <div className="absolute inset-0 z-20 grid place-items-center bg-[#121622]/90 text-violet-200">
+              <LoaderCircle aria-hidden="true" className="h-7 w-7 animate-spin" />
+            </div>
+          )}
+          {!isLoading && errorMessage && (
+            <div className="absolute inset-0 z-20 grid place-items-center bg-[#121622]/95 p-3 text-center text-xs font-bold text-rose-200">
+              {errorMessage}
+            </div>
+          )}
+        </div>
+      </div>
+    </article>
+  )
+}
+
 export function MinigamesPage() {
   const { session } = useAuth()
   const showToast = useToast()
@@ -202,9 +338,20 @@ export function MinigamesPage() {
   const [suggestionError, setSuggestionError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [starting, setStarting] = useState(false)
+
+  // Guess Character persisted progress
+  const [guessAttempts, setGuessAttempts] = useState(0)
+  const [guessHints, setGuessHints] = useState<string[]>([])
+  const [guessHistory, setGuessHistory] = useState<string[]>([])
+
+  // Memory state + 3-minute countdown
   const [memoryFaces, setMemoryFaces] = useState<Record<number, RevealedCard['card']>>({})
   const [matchedIndices, setMatchedIndices] = useState<number[]>([])
+  const [memoryMoves, setMemoryMoves] = useState(0)
   const [memoryLocked, setMemoryLocked] = useState(false)
+  const [memoryRemainingSeconds, setMemoryRemainingSeconds] = useState<number | null>(null)
+  const [clockOffsetMs, setClockOffsetMs] = useState(0)
+  const timeoutSubmittedRef = useRef(false)
 
   const loadProgress = useCallback(async () => {
     setLoading(true)
@@ -259,53 +406,111 @@ export function MinigamesPage() {
     }
   }, [answer, result?.complete, selectedGame, token])
 
+  const submitMemoryTimeout = useCallback(async (sessionId: string) => {
+    if (timeoutSubmittedRef.current) return
+    timeoutSubmittedRef.current = true
+    setSubmitting(true)
+    try {
+      const next = await apiRequest<GameActionResult>(
+        `/api/minigames/sessions/${sessionId}/answer`,
+        token,
+        {
+          method: 'POST',
+          body: JSON.stringify({ timeout: true }),
+        },
+      )
+      setResult(next)
+      if (typeof next.moves === 'number') setMemoryMoves(next.moves)
+      showToast('¡Se acabó el tiempo! Partida terminada con 0 monedas.')
+      await Promise.all([loadProgress(), refreshHome()])
+    } catch (error) {
+      console.error('Unable to close expired memory session.', error)
+    } finally {
+      setSubmitting(false)
+    }
+  }, [loadProgress, refreshHome, showToast, token])
+
+  useEffect(() => {
+    if (
+      selectedGame !== 'memory'
+      || !activeSession
+      || result?.complete
+    ) {
+      return
+    }
+    const expiresAtMs = Date.parse(activeSession.expiresAt)
+    if (!Number.isFinite(expiresAtMs)) return
+
+    const updateTick = () => {
+      const remaining = Math.max(0, Math.ceil((expiresAtMs - (Date.now() + clockOffsetMs)) / 1000))
+      setMemoryRemainingSeconds(remaining)
+      if (remaining === 0 && !timeoutSubmittedRef.current) {
+        void submitMemoryTimeout(activeSession.sessionId)
+      }
+    }
+
+    const timer = window.setInterval(updateTick, 250)
+    return () => window.clearInterval(timer)
+  }, [activeSession, clockOffsetMs, result?.complete, selectedGame, submitMemoryTimeout])
+
   const selectedDefinition = useMemo(
     () => gameDefinitions.find((game) => game.code === selectedGame) ?? null,
     [selectedGame],
   )
 
-  const enterGame = (code: GameCode) => {
-    setSelectedGame(code)
+  const resetSessionUi = () => {
     setActiveSession(null)
     setChallenge(null)
     setResult(null)
     setAnswer('')
     setSuggestions([])
+    setSuggestionError('')
+    setGuessAttempts(0)
+    setGuessHints([])
+    setGuessHistory([])
     setMemoryFaces({})
     setMatchedIndices([])
+    setMemoryMoves(0)
     setMemoryLocked(false)
+    setMemoryRemainingSeconds(null)
+    timeoutSubmittedRef.current = false
+  }
+
+  const enterGame = (code: GameCode) => {
+    setSelectedGame(code)
+    resetSessionUi()
   }
 
   const returnToLobby = () => {
     setSelectedGame(null)
-    setActiveSession(null)
-    setChallenge(null)
-    setResult(null)
-    setAnswer('')
-    setSuggestions([])
-    setMemoryFaces({})
-    setMatchedIndices([])
-    setMemoryLocked(false)
+    resetSessionUi()
     void loadProgress()
   }
 
-  const startGame = async (practice = false) => {
+  const startGame = async () => {
     if (!selectedGame) return
     setStarting(true)
     setResult(null)
     setAnswer('')
+    timeoutSubmittedRef.current = false
     try {
       const started = await apiRequest<GameSession>(`/api/minigames/${selectedGame}/start`, token, {
         method: 'POST',
-        body: JSON.stringify({ practice }),
+        body: JSON.stringify({}),
       })
       setActiveSession(started)
       const rounds = getRecordArray(started.publicState.rounds)
+      const savedRound = typeof started.state.round === 'number' ? started.state.round : 0
       setChallenge(
         selectedGame === 'silhouette_express' || selectedGame === 'series_trivia'
-          ? rounds[0] ?? null
+          ? rounds[savedRound] ?? null
           : started.publicState,
       )
+
+      setGuessAttempts(typeof started.state.attempts === 'number' ? started.state.attempts : 0)
+      setGuessHints(getStringArray(started.state.hints))
+      setGuessHistory(getStringArray(started.state.guesses))
+
       const savedMatched = parseRevealedCards(started.state.matchedCards)
       const savedFirst = parseRevealedCards(
         typeof started.state.firstIndex === 'number' && isRecord(started.state.firstCard)
@@ -316,7 +521,19 @@ export function MinigamesPage() {
       for (const card of [...savedMatched, ...savedFirst]) restoredFaces[card.index] = card.card
       setMemoryFaces(restoredFaces)
       setMatchedIndices(getNumberArray(started.state.matched))
+      setMemoryMoves(typeof started.state.moves === 'number' ? started.state.moves : 0)
       setMemoryLocked(false)
+
+      const serverNowMs = Date.parse(started.serverNow)
+      const expiresAtMs = Date.parse(started.expiresAt)
+      const offset = Number.isFinite(serverNowMs) ? serverNowMs - Date.now() : 0
+      setClockOffsetMs(offset)
+      if (selectedGame === 'memory' && Number.isFinite(expiresAtMs)) {
+        const remaining = Math.max(0, Math.ceil((expiresAtMs - (Date.now() + offset)) / 1000))
+        setMemoryRemainingSeconds(remaining)
+      } else {
+        setMemoryRemainingSeconds(null)
+      }
     } catch (error) {
       console.error('Unable to start minigame session.', error)
       showToast(error instanceof Error ? error.message : 'No se pudo iniciar el minijuego.')
@@ -340,13 +557,12 @@ export function MinigamesPage() {
       setAnswer('')
       setSuggestions([])
       setResult(next)
+      if (typeof next.attempts === 'number') setGuessAttempts(next.attempts)
+      if (Array.isArray(next.hints)) setGuessHints(next.hints)
+      if (Array.isArray(next.guesses)) setGuessHistory(next.guesses)
       if (next.challenge) setChallenge(next.challenge)
       if (next.complete) {
-        showToast(
-          activeSession.isPractice
-            ? 'Práctica terminada: no se entregaron monedas.'
-            : `Partida terminada: +${next.coinsAwarded ?? 0} monedas.`,
-        )
+        showToast(`Partida terminada: +${next.coinsAwarded ?? 0} monedas.`)
         await Promise.all([loadProgress(), refreshHome()])
       }
     } catch (error) {
@@ -377,7 +593,13 @@ export function MinigamesPage() {
   }
 
   const flipMemoryCard = async (index: number) => {
-    if (!activeSession || submitting || memoryLocked || matchedIndices.includes(index)) return
+    if (
+      !activeSession
+      || submitting
+      || memoryLocked
+      || matchedIndices.includes(index)
+      || result?.complete
+    ) return
     setSubmitting(true)
     try {
       const next = await apiRequest<GameActionResult>(
@@ -388,6 +610,14 @@ export function MinigamesPage() {
           body: JSON.stringify({ index }),
         },
       )
+      if (typeof next.moves === 'number') setMemoryMoves(next.moves)
+      if (next.timedOut) {
+        setResult(next)
+        showToast('¡Se acabó el tiempo! Partida terminada con 0 monedas.')
+        await Promise.all([loadProgress(), refreshHome()])
+        return
+      }
+
       const revealed = parseRevealedCards(next.revealed)
       if (revealed.length > 0) {
         setMemoryFaces((current) => {
@@ -397,7 +627,7 @@ export function MinigamesPage() {
         })
       }
       if (next.matchedIndices) setMatchedIndices(next.matchedIndices)
-      if (revealed.length === 2 && !next.matched) {
+      if (revealed.length === 2 && !next.matched && !next.complete) {
         setMemoryLocked(true)
         window.setTimeout(() => {
           setMemoryFaces((current) => {
@@ -424,16 +654,14 @@ export function MinigamesPage() {
   const gameProgress = selectedGame
     ? progress?.games.find((game) => game.code === selectedGame)
     : null
-  const dailyChallengeUsed = Boolean(
-    gameProgress
-    && (selectedGame === 'guess_character' || selectedGame === 'memory')
-    && gameProgress.plays > 0,
-  )
+  const dailyChallengeUsed = Boolean(gameProgress && gameProgress.plays > 0)
   const capped = Boolean(gameProgress && gameProgress.remainingCoins <= 0)
+  const savedRoundNumber = activeSession && typeof activeSession.state.round === 'number'
+    ? activeSession.state.round + 1
+    : 1
   const currentRound = challenge && typeof challenge.round === 'number'
     ? challenge.round
-    : result?.round ?? 1
-  const imageUrl = challenge ? getString(challenge.imageUrl) : ''
+    : result?.round ?? savedRoundNumber
   const cardCount = activeSession && typeof activeSession.publicState.cardCount === 'number'
     ? activeSession.publicState.cardCount
     : 12
@@ -488,6 +716,7 @@ export function MinigamesPage() {
           {gameDefinitions.map((game) => {
             const Icon = game.icon
             const item = progress?.games.find((entry) => entry.code === game.code)
+            const playedToday = (item?.plays ?? 0) > 0
             return (
               <article
                 className="flex min-w-0 flex-col border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000] sm:p-5"
@@ -498,7 +727,18 @@ export function MinigamesPage() {
                     <Icon aria-hidden="true" className="h-5 w-5" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <h2 className="font-display text-lg font-black uppercase">{game.title}</h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="font-display text-lg font-black uppercase">{game.title}</h2>
+                      <span
+                        className={`rounded-lg border-2 border-black px-2 py-0.5 text-[9px] font-black uppercase ${
+                          playedToday
+                            ? 'bg-emerald-300 text-ink'
+                            : 'bg-[#0b0d13] text-violet-200'
+                        }`}
+                      >
+                        {playedToday ? 'Jugado hoy' : '1 partida diaria'}
+                      </span>
+                    </div>
                     <p className="mt-1 text-xs leading-5 text-muted">{game.description}</p>
                   </div>
                 </div>
@@ -513,14 +753,14 @@ export function MinigamesPage() {
                   onClick={() => enterGame(game.code)}
                   type="button"
                 >
-                  Entrar al juego
+                  {playedToday ? 'Partida diaria completada' : 'Entrar al juego'}
                 </button>
               </article>
             )
           })}
         </div>
         <p className="mt-5 text-center text-[10px] leading-5 text-muted">
-          Las recompensas las valida el servidor. El límite es de 300 monedas por día.
+          Una partida diaria por cada minijuego con retos distintos cada día. El servidor valida cada jugada para evitar trampas.
         </p>
       </div>
     )
@@ -532,6 +772,15 @@ export function MinigamesPage() {
     ? currentRoundPayload.choices.filter((choice): choice is string => typeof choice === 'string')
     : []
   const isComplete = result?.complete === true
+  const isTimedOut = result?.timedOut === true
+
+  const protectedImagePath = activeSession && !isComplete
+    ? selectedGame === 'guess_character'
+      ? `/api/minigames/sessions/${activeSession.sessionId}/image?attempt=${guessAttempts}`
+      : selectedGame === 'silhouette_express' || selectedGame === 'series_trivia'
+        ? `/api/minigames/sessions/${activeSession.sessionId}/image?round=${currentRound}`
+        : ''
+    : ''
 
   return (
     <div className="mx-auto w-full max-w-5xl">
@@ -560,56 +809,55 @@ export function MinigamesPage() {
 
       {!activeSession ? (
         <section className="mx-auto max-w-2xl border-2 border-black bg-panel p-5 shadow-[0_5px_0_#000] sm:p-8">
-          <p className="text-sm leading-6 text-muted">{selectedDefinition?.description}</p>
-          {selectedGame === 'guess_character' ? (
-            <div className="mt-6 grid gap-3 sm:grid-cols-2">
-              <button
-                className="min-h-12 border-2 border-black bg-violet-300 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000] disabled:opacity-40"
-                disabled={starting || dailyChallengeUsed}
-                onClick={() => void startGame(false)}
-                type="button"
-              >
-                {starting ? 'Preparando...' : dailyChallengeUsed ? 'Reto diario completado' : 'Jugar reto diario'}
-              </button>
-              <button
-                className="min-h-12 border-2 border-black bg-panel px-4 text-xs font-black uppercase text-white shadow-[0_3px_0_#000] disabled:opacity-40"
-                disabled={starting}
-                onClick={() => void startGame(true)}
-                type="button"
-              >
-                Modo práctica · 0 monedas
-              </button>
+          <p className="text-[10px] font-black uppercase tracking-[0.18em] text-violet-200">
+            Cómo se juega
+          </p>
+          <p className="mt-2 text-sm leading-6 text-white/85">{selectedDefinition?.instructions}</p>
+          {selectedGame === 'memory' && (
+            <div className="mt-4 rounded-xl border-2 border-black bg-[#0b0d13] p-3">
+              <p className="text-[10px] font-black uppercase tracking-wider text-violet-200">
+                Recompensas por movimientos (Límite: 3:00 min)
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {memoryRewardTiers.map((tier) => (
+                  <div className="rounded-lg border border-black bg-[#121622] px-2 py-1.5 text-center" key={tier.label}>
+                    <p className="text-[10px] font-bold text-muted">{tier.label}</p>
+                    <p className="text-xs font-black text-amber-200">{tier.coins}</p>
+                  </div>
+                ))}
+              </div>
             </div>
-          ) : (
-            <button
-              className="mt-6 min-h-12 w-full border-2 border-black bg-violet-300 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000] disabled:opacity-40"
-              disabled={starting || capped || dailyChallengeUsed}
-              onClick={() => void startGame()}
-              type="button"
-            >
-              {starting
-                ? 'Preparando partida...'
-                : dailyChallengeUsed
-                  ? 'Recompensa diaria obtenida'
-                  : capped
-                    ? 'Límite diario alcanzado'
-                    : 'Comenzar'}
-            </button>
           )}
+          <button
+            className="mt-6 min-h-12 w-full border-2 border-black bg-violet-300 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000] transition hover:bg-violet-200 disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={starting || capped || dailyChallengeUsed}
+            onClick={() => void startGame()}
+            type="button"
+          >
+            {starting
+              ? 'Preparando partida...'
+              : dailyChallengeUsed
+                ? 'Partida diaria completada'
+                : capped
+                  ? 'Límite diario alcanzado'
+                  : 'Jugar'}
+          </button>
         </section>
       ) : (
         <section className="grid gap-5 border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000] sm:p-6">
           {selectedGame === 'guess_character' && (
             <div className="grid justify-items-center gap-4">
-              <div className="w-full max-w-[220px] overflow-hidden">
-                <TradingCard
-                  card={makeChallengeCard(imageUrl, 'Personaje misterioso')}
-                  display="image"
-                  imageZoom={([4.5, 3.65, 2.8, 1.95, 1.15][Math.min(result?.attempts ?? 0, 4)])}
-                />
-              </div>
+              {!isComplete && protectedImagePath && (
+                <div className="w-full max-w-[220px]">
+                  <ProtectedChallengeCanvas
+                    label="Personaje misterioso"
+                    path={protectedImagePath}
+                    token={token}
+                  />
+                </div>
+              )}
               <p className="text-xs font-black uppercase text-violet-200">
-                Intento {(result?.attempts ?? 0) + 1} de 5
+                Intento {Math.min(guessAttempts + 1, 5)} de 5
               </p>
               {!isComplete && (
                 <AnswerForm
@@ -622,10 +870,32 @@ export function MinigamesPage() {
                   suggestions={suggestions}
                 />
               )}
-              {result?.hint && !isComplete && (
-                <p className="w-full max-w-lg border-2 border-black bg-[#0e1119] px-4 py-3 text-center text-sm font-bold text-amber-100">
-                  {result.hint}
-                </p>
+              {guessHints.length > 0 && !isComplete && (
+                <div className="grid w-full max-w-lg gap-2">
+                  {guessHints.map((hintItem, idx) => (
+                    <p
+                      className="border-2 border-black bg-[#0e1119] px-4 py-2.5 text-center text-xs font-bold text-amber-100 sm:text-sm"
+                      key={`${idx}-${hintItem}`}
+                    >
+                      <span className="mr-2 text-[10px] font-black uppercase text-violet-200">
+                        Pista {idx + 1}:
+                      </span>
+                      {hintItem}
+                    </p>
+                  ))}
+                </div>
+              )}
+              {guessHistory.length > 0 && !isComplete && (
+                <div className="flex flex-wrap justify-center gap-1.5">
+                  {guessHistory.map((item, idx) => (
+                    <span
+                      className="rounded-lg border border-black bg-[#0b0d13] px-2.5 py-1 text-[10px] font-bold text-rose-200 line-through"
+                      key={`${idx}-${item}`}
+                    >
+                      {item}
+                    </span>
+                  ))}
+                </div>
               )}
             </div>
           )}
@@ -635,13 +905,15 @@ export function MinigamesPage() {
               {!isComplete && (
                 <>
                   <p className="text-xs font-black uppercase text-violet-200">Ronda {currentRound} de 3</p>
-                  <div className="w-full max-w-[220px]">
-                    <TradingCard
-                      card={makeChallengeCard(imageUrl, 'Silueta misteriosa')}
-                      display="image"
-                      imageEffect="silhouette"
-                    />
-                  </div>
+                  {protectedImagePath && (
+                    <div className="w-full max-w-[220px]">
+                      <ProtectedChallengeCanvas
+                        label="Silueta en negativo"
+                        path={protectedImagePath}
+                        token={token}
+                      />
+                    </div>
+                  )}
                   <AnswerForm
                     answer={answer}
                     disabled={submitting}
@@ -667,11 +939,12 @@ export function MinigamesPage() {
               {!isComplete && (
                 <>
                   <p className="text-xs font-black uppercase text-violet-200">Pregunta {currentRound} de 5</p>
-                  {imageUrl && (
+                  {protectedImagePath && (
                     <div className="w-full max-w-[190px]">
-                      <TradingCard
-                        card={makeChallengeCard(imageUrl, 'Personaje de trivia')}
-                        display="image"
+                      <ProtectedChallengeCanvas
+                        label="Personaje de trivia"
+                        path={protectedImagePath}
+                        token={token}
                       />
                     </div>
                   )}
@@ -705,18 +978,35 @@ export function MinigamesPage() {
 
           {selectedGame === 'memory' && (
             <div className="grid justify-items-center gap-4">
-              <p className="text-xs font-black uppercase text-violet-200">
-                Parejas encontradas: {matchedIndices.length / 2} de 6
-              </p>
+              <div className="flex w-full max-w-lg flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-black bg-[#0b0d13] px-3.5 py-2.5 text-xs font-black uppercase">
+                <span className="text-violet-200">
+                  Parejas: {matchedIndices.length / 2} / 6
+                </span>
+                <span className="text-white tabular-nums">
+                  Movimientos: {memoryMoves}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1.5 tabular-nums ${
+                    (memoryRemainingSeconds ?? 180) <= 15
+                      ? 'text-rose-300'
+                      : (memoryRemainingSeconds ?? 180) <= 30
+                        ? 'text-amber-200'
+                        : 'text-emerald-200'
+                  }`}
+                >
+                  <Clock aria-hidden="true" className="h-3.5 w-3.5" />
+                  {formatCountdown(memoryRemainingSeconds ?? 180)}
+                </span>
+              </div>
               {!isComplete && (
-                <div className="grid w-full max-w-2xl grid-cols-4 gap-2 sm:gap-3">
+                <div className="grid w-full max-w-lg grid-cols-4 gap-2 sm:gap-2.5">
                   {Array.from({ length: cardCount }, (_, index) => {
                     const card = memoryFaces[index]
                     const matched = matchedIndices.includes(index)
                     return (
                       <button
                         aria-label={card ? `Carta revelada: ${card.name}` : `Voltear carta ${index + 1}`}
-                        className="min-w-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-violet-200 disabled:cursor-default"
+                        className="min-w-0 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-violet-200 disabled:cursor-default"
                         disabled={submitting || memoryLocked || matched}
                         key={index}
                         onClick={() => void flipMemoryCard(index)}
@@ -726,6 +1016,7 @@ export function MinigamesPage() {
                           card={card
                             ? makeMemoryCard(card)
                             : makeChallengeCard('', `Carta ${index + 1}`)}
+                          compact
                           display={card ? 'image' : 'back'}
                         />
                       </button>
@@ -738,15 +1029,36 @@ export function MinigamesPage() {
 
           {isComplete && (
             <div className="grid justify-items-center gap-3 border-t-2 border-black pt-5 text-center">
-              <p className="font-display text-xl font-black uppercase text-emerald-200">
-                {result.correct ? '¡Reto completado!' : 'Partida completada'}
+              <p
+                className={`font-display text-xl font-black uppercase ${
+                  isTimedOut || result.failed ? 'text-rose-300' : 'text-emerald-200'
+                }`}
+              >
+                {isTimedOut
+                  ? '¡Tiempo agotado!'
+                  : result.correct
+                    ? '¡Reto completado!'
+                    : 'Partida completada'}
               </p>
+              {isTimedOut && (
+                <p className="text-xs text-muted">
+                  Se acabaron los 3 minutos. Movimientos realizados: <strong className="text-white">{result.moves ?? memoryMoves}</strong>
+                </p>
+              )}
+              {selectedGame === 'memory' && !isTimedOut && (
+                <p className="text-xs text-muted">
+                  Tablero completado en <strong className="text-white">{result.moves ?? memoryMoves}</strong> movimientos.
+                </p>
+              )}
               {selectedGame === 'guess_character' && result.answer && (
-                <p className="text-sm text-muted">Respuesta: <strong className="text-white">{result.answer}</strong></p>
+                <p className="text-sm text-muted">
+                  Respuesta: <strong className="text-white">{result.answer}</strong>
+                  {result.seriesName ? ` (${result.seriesName})` : ''}
+                </p>
               )}
               {typeof result.coinsAwarded === 'number' && (
                 <p className="text-sm font-black text-amber-200">
-                  {activeSession.isPractice ? 'Práctica: 0 monedas' : `+${result.coinsAwarded} monedas`}
+                  +{result.coinsAwarded} monedas
                 </p>
               )}
               <button
@@ -763,7 +1075,6 @@ export function MinigamesPage() {
       )}
     </div>
   )
-
 }
 
 function AnswerForm({
@@ -798,7 +1109,7 @@ function AnswerForm({
       </label>
       {error && <p className="mt-1 text-[10px] text-rose-200">{error}</p>}
       {suggestions.length > 0 && (
-        <ul className="absolute inset-x-0 top-full z-10 mt-1 border-2 border-black bg-[#10131d] shadow-[0_4px_0_#000]">
+        <ul className="absolute inset-x-0 top-full z-20 mt-1 border-2 border-black bg-[#10131d] shadow-[0_4px_0_#000]">
           {suggestions.map((suggestion) => (
             <li key={suggestion}>
               <button

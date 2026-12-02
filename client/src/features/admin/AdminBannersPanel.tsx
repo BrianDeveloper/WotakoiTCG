@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { ImagePlus, LoaderCircle, Pencil, Plus, Radio, Save, Upload } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { ChevronDown, ImagePlus, Info, LoaderCircle, Pencil, Plus, Radio, Save, Search, Sparkles, Upload } from 'lucide-react'
 import type { CardRarity } from '../../components/cards/TradingCard'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
+import { CollapsibleAdminSection } from './CollapsibleAdminSection'
 
 type BannerCardOption = {
   id: string
@@ -67,21 +68,33 @@ type PermanentBannerForm = {
   rates: Record<CardRarity, string>
 }
 
-const rarityOptions: Array<{ value: CardRarity; label: string }> = [
-  { value: 'common', label: 'Común' },
-  { value: 'rare', label: 'Rara' },
-  { value: 'epic', label: 'Épica' },
-  { value: 'legendary', label: 'Legendaria' },
-  { value: 'mythic', label: 'Mítica' },
+const rarityOptions: Array<{ value: CardRarity; label: string; short: string; pillClass: string }> = [
+  { value: 'common', label: 'Común', short: 'C', pillClass: 'bg-slate-300 text-ink' },
+  { value: 'rare', label: 'Rara', short: 'R', pillClass: 'bg-sky-300 text-ink' },
+  { value: 'epic', label: 'Épica', short: 'SR', pillClass: 'bg-[#c4b5fd] text-ink' },
+  { value: 'legendary', label: 'Legendaria', short: 'SSR', pillClass: 'bg-amber-300 text-ink' },
+  { value: 'mythic', label: 'Mítica', short: 'UR', pillClass: 'bg-rose-300 text-ink' },
 ]
 
-const defaultRates: Record<CardRarity, string> = {
-  common: '0.6',
-  rare: '0.25',
-  epic: '0.1',
-  legendary: '0.04',
-  mythic: '0.01',
+// Stored as percentages (0-100) in UI state, converted to 0-1 proportions on submit.
+const defaultPercentRates: Record<CardRarity, string> = {
+  common: '60',
+  rare: '25',
+  epic: '10',
+  legendary: '4',
+  mythic: '1',
 }
+
+const ratePresets: Array<{ label: string; values: Record<CardRarity, string> }> = [
+  {
+    label: 'Estándar (60/25/10/4/1)',
+    values: { common: '60', rare: '25', epic: '10', legendary: '4', mythic: '1' },
+  },
+  {
+    label: 'Evento (50/28/14/6/2)',
+    values: { common: '50', rare: '28', epic: '14', legendary: '6', mythic: '2' },
+  },
+]
 
 function emptyBannerForm(): BannerForm {
   return {
@@ -95,7 +108,7 @@ function emptyBannerForm(): BannerForm {
     ends_at: '',
     cost_tickets: '1',
     daily_pull_limit: '10',
-    rates: { ...defaultRates },
+    rates: { ...defaultPercentRates },
     featured_card_ids: [],
     pool_card_ids: [],
   }
@@ -118,13 +131,55 @@ function emptyPermanentForm(): PermanentBannerForm {
     is_active: true,
     cost_tickets: '1',
     daily_pull_limit: '10',
-    rates: { ...defaultRates },
+    rates: { ...defaultPercentRates },
   }
 }
 
+function dbRateToPercentString(raw: number | string): string {
+  const num = Number(raw)
+  if (!Number.isFinite(num) || num <= 0) return '0'
+  return String(Number((num * 100).toFixed(4)))
+}
+
+function percentToDbRate(raw: string): number {
+  const num = Number(raw)
+  if (!Number.isFinite(num) || num <= 0) return 0
+  return Math.min(1, Number((num / 100).toFixed(6)))
+}
+
+function normalizeRatesTo100(rates: Record<CardRarity, string>): Record<CardRarity, string> {
+  const values = rarityOptions.map(({ value }) => Math.max(0, Number(rates[value]) || 0))
+  const total = values.reduce((sum, item) => sum + item, 0)
+  if (total <= 0) return { ...defaultPercentRates }
+
+  const next = { ...rates }
+  let running = 0
+  const lastPositiveIndex = values.reduce((acc, item, index) => (item > 0 ? index : acc), -1)
+  rarityOptions.forEach(({ value }, index) => {
+    if (values[index] <= 0) {
+      next[value] = '0'
+      return
+    }
+    if (index === lastPositiveIndex) {
+      next[value] = String(Number(Math.max(0, 100 - running).toFixed(2)))
+    } else {
+      const share = Number(((values[index] / total) * 100).toFixed(2))
+      running += share
+      next[value] = String(share)
+    }
+  })
+  return next
+}
+
 function permanentToForm(banner: PermanentBannerRecord): PermanentBannerForm {
-  const rates = { ...defaultRates }
-  for (const rate of banner.banner_rates) rates[rate.rarity] = String(rate.rate)
+  const rates: Record<CardRarity, string> = {
+    common: '0',
+    rare: '0',
+    epic: '0',
+    legendary: '0',
+    mythic: '0',
+  }
+  for (const rate of banner.banner_rates) rates[rate.rarity] = dbRateToPercentString(rate.rate)
   return {
     name: banner.name,
     description: banner.description,
@@ -134,6 +189,390 @@ function permanentToForm(banner: PermanentBannerRecord): PermanentBannerForm {
     daily_pull_limit: String(banner.daily_pull_limit),
     rates,
   }
+}
+
+function BannerRatesEditor({
+  idPrefix,
+  rates,
+  poolCards,
+  disabled,
+  onChangeRates,
+}: {
+  idPrefix: string
+  rates: Record<CardRarity, string>
+  poolCards: BannerCardOption[]
+  disabled?: boolean
+  onChangeRates: (next: Record<CardRarity, string>) => void
+}) {
+  const countsByRarity = useMemo(() => {
+    const counts: Record<CardRarity, number> = {
+      common: 0,
+      rare: 0,
+      epic: 0,
+      legendary: 0,
+      mythic: 0,
+    }
+    for (const card of poolCards) counts[card.rarity] += 1
+    return counts
+  }, [poolCards])
+
+  const numericRates = rarityOptions.map(({ value }) => Math.max(0, Number(rates[value]) || 0))
+  const totalEntered = numericRates.reduce((sum, item) => sum + item, 0)
+  const missingPoolRarities = rarityOptions.filter(
+    ({ value }, index) => numericRates[index] > 0 && countsByRarity[value] === 0,
+  )
+
+  return (
+    <fieldset className="border-2 border-black bg-[#0e1119] p-3.5">
+      <legend className="px-1.5 text-[10px] font-black uppercase tracking-wider text-violet-200">
+        Probabilidades por rareza (%)
+      </legend>
+
+      <div className="mb-3 flex items-start gap-2 rounded-lg border border-black bg-[#0b0d13] p-2.5 text-[11px] leading-4 text-muted">
+        <Info aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-200" />
+        <p>
+          Indica el porcentaje de aparición de cada rareza (0 = desactivada). En cada tirada se sortea primero la rareza según estas proporciones y luego una carta aleatoria del pool con esa rareza.
+        </p>
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {ratePresets.map((preset) => (
+            <button
+              className="rounded-lg border border-black bg-[#171c2b] px-2.5 py-1 text-[10px] font-bold text-violet-100 hover:bg-violet-300 hover:text-ink"
+              disabled={disabled}
+              key={preset.label}
+              onClick={() => onChangeRates({ ...preset.values })}
+              type="button"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className={`rounded-lg border border-black px-2 py-1 text-[10px] font-black tabular-nums ${
+              Math.abs(totalEntered - 100) < 0.01
+                ? 'bg-emerald-300 text-ink'
+                : totalEntered > 0
+                  ? 'bg-amber-200 text-ink'
+                  : 'bg-rose-300 text-ink'
+            }`}
+          >
+            Suma: {totalEntered.toFixed(2)}%
+          </span>
+          {totalEntered > 0 && Math.abs(totalEntered - 100) >= 0.01 && (
+            <button
+              className="rounded-lg border border-black bg-violet-300 px-2.5 py-1 text-[10px] font-black uppercase text-ink hover:bg-violet-200"
+              disabled={disabled}
+              onClick={() => onChangeRates(normalizeRatesTo100(rates))}
+              type="button"
+            >
+              Normalizar a 100%
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+        {rarityOptions.map(({ value, label, short, pillClass }, index) => {
+          const entered = numericRates[index]
+          const realChance = totalEntered > 0 ? (entered / totalEntered) * 100 : 0
+          const cardCount = countsByRarity[value]
+          const hasMissingCards = entered > 0 && cardCount === 0
+          return (
+            <div
+              className={`rounded-xl border-2 p-2.5 ${
+                hasMissingCards ? 'border-rose-400 bg-rose-950/30' : 'border-black bg-[#0b0d13]'
+              }`}
+              key={`${idPrefix}-${value}`}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className={`rounded px-1.5 py-0.5 text-[9px] font-black ${pillClass}`}>
+                  {short}
+                </span>
+                <span className="text-[9px] font-bold text-muted">{label}</span>
+              </div>
+              <div className="relative mt-2">
+                <input
+                  aria-label={`Probabilidad para ${label}`}
+                  className="min-h-9 w-full min-w-0 rounded-lg border-2 border-black bg-panel pl-2 pr-6 text-xs font-black text-white outline-none focus:border-violet-300"
+                  disabled={disabled}
+                  max={100}
+                  min={0}
+                  onChange={(event) =>
+                    onChangeRates({ ...rates, [value]: event.target.value })
+                  }
+                  required
+                  step="0.01"
+                  type="number"
+                  value={rates[value]}
+                />
+                <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-black text-muted">
+                  %
+                </span>
+              </div>
+              <p className="mt-1.5 text-[9px] font-bold text-violet-200 tabular-nums">
+                Real: {realChance.toFixed(2)}%
+              </p>
+              <p className={`text-[9px] font-bold ${hasMissingCards ? 'text-rose-200' : 'text-muted'}`}>
+                {cardCount} carta{cardCount === 1 ? '' : 's'} en pool
+              </p>
+            </div>
+          )
+        })}
+      </div>
+
+      {missingPoolRarities.length > 0 && (
+        <p className="mt-2.5 rounded-lg border border-rose-400 bg-rose-950/50 px-3 py-2 text-[11px] font-bold text-rose-100">
+          Atención: {missingPoolRarities.map((item) => item.label).join(', ')} tiene porcentaje mayor a 0% pero 0 cartas activas en el pool actual. Añade cartas o déjala en 0%.
+        </p>
+      )}
+    </fieldset>
+  )
+}
+
+function BannerCardSelector({
+  title,
+  description,
+  cards,
+  selectedIds,
+  onChangeSelected,
+  idPrefix,
+}: {
+  title: string
+  description: string
+  cards: BannerCardOption[]
+  selectedIds: string[]
+  onChangeSelected: (nextIds: string[]) => void
+  idPrefix: string
+}) {
+  const [search, setSearch] = useState('')
+  const [seriesFilter, setSeriesFilter] = useState('all')
+  const [rarityFilters, setRarityFilters] = useState<Set<CardRarity>>(new Set())
+  const [onlySelected, setOnlySelected] = useState(false)
+  const [showBreakdown, setShowBreakdown] = useState(true)
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
+
+  const franchiseStats = useMemo(() => {
+    const map = new Map<string, { series: string; cards: BannerCardOption[]; selectedCount: number }>()
+    for (const card of cards) {
+      const series = card.series_name.trim() || 'Sin franquicia'
+      const entry = map.get(series) ?? { series, cards: [], selectedCount: 0 }
+      entry.cards.push(card)
+      if (selectedSet.has(card.id)) entry.selectedCount += 1
+      map.set(series, entry)
+    }
+    return [...map.values()].sort((a, b) => a.series.localeCompare(b.series, 'es'))
+  }, [cards, selectedSet])
+
+  const filteredFranchises = useMemo(() => {
+    const q = search.trim().toLocaleLowerCase()
+    return franchiseStats.filter((item) => {
+      if (seriesFilter !== 'all' && item.series !== seriesFilter) return false
+      if (!q) return true
+      return (
+        item.series.toLocaleLowerCase().includes(q)
+        || item.cards.some((card) => card.name.toLocaleLowerCase().includes(q))
+      )
+    })
+  }, [franchiseStats, search, seriesFilter])
+
+  const filteredCards = useMemo(() => {
+    const q = search.trim().toLocaleLowerCase()
+    return cards.filter((card) => {
+      const series = card.series_name.trim() || 'Sin franquicia'
+      if (seriesFilter !== 'all' && series !== seriesFilter) return false
+      if (rarityFilters.size > 0 && !rarityFilters.has(card.rarity)) return false
+      if (onlySelected && !selectedSet.has(card.id)) return false
+      if (q && !`${card.name} ${series}`.toLocaleLowerCase().includes(q)) return false
+      return true
+    })
+  }, [cards, onlySelected, rarityFilters, search, selectedSet, seriesFilter])
+
+  const addCards = (targetCards: BannerCardOption[]) => {
+    const next = new Set(selectedIds)
+    for (const card of targetCards) next.add(card.id)
+    onChangeSelected([...next])
+  }
+
+  const removeCards = (targetCards: BannerCardOption[]) => {
+    const removeSet = new Set(targetCards.map((card) => card.id))
+    onChangeSelected(selectedIds.filter((id) => !removeSet.has(id)))
+  }
+
+  const toggleRarity = (rarity: CardRarity) => {
+    setRarityFilters((current) => {
+      const next = new Set(current)
+      if (next.has(rarity)) next.delete(rarity)
+      else next.add(rarity)
+      return next
+    })
+  }
+
+  return (
+    <fieldset className="border-2 border-black bg-[#0e1119] p-3.5">
+      <legend className="px-1.5 text-[10px] font-black uppercase tracking-wider text-violet-200">
+        {title} ({selectedIds.length} seleccionadas)
+      </legend>
+      <p className="mb-3 text-[11px] leading-4 text-muted">{description}</p>
+
+      {cards.length === 0 ? (
+        <p className="text-xs text-muted">Primero crea cartas activas en el catálogo.</p>
+      ) : (
+        <div className="grid gap-3">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="relative min-w-0">
+              <span className="sr-only">Buscar carta o franquicia</span>
+              <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+              <input
+                className="min-h-9 w-full rounded-lg border-2 border-black bg-[#0b0d13] pl-8 pr-2.5 text-xs text-white outline-none placeholder:text-muted focus:border-violet-300"
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Buscar franquicia o personaje..."
+                value={search}
+              />
+            </label>
+            <select
+              aria-label="Filtrar por franquicia"
+              className="min-h-9 w-full rounded-lg border-2 border-black bg-[#0b0d13] px-2.5 text-xs font-bold text-white outline-none focus:border-violet-300"
+              onChange={(event) => setSeriesFilter(event.target.value)}
+              value={seriesFilter}
+            >
+              <option value="all">Todas las franquicias ({franchiseStats.length})</option>
+              {franchiseStats.map((item) => (
+                <option key={item.series} value={item.series}>
+                  {item.series} ({item.selectedCount}/{item.cards.length})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1">
+              {rarityOptions.map((option) => {
+                const active = rarityFilters.has(option.value)
+                return (
+                  <button
+                    className={`min-h-7 rounded-md border border-black px-2 text-[9px] font-black uppercase ${
+                      active ? option.pillClass : 'bg-[#0b0d13] text-muted hover:text-white'
+                    }`}
+                    key={`${idPrefix}-rar-${option.value}`}
+                    onClick={() => toggleRarity(option.value)}
+                    type="button"
+                  >
+                    {option.short}
+                  </button>
+                )
+              })}
+              <button
+                className={`min-h-7 rounded-md border border-black px-2 text-[9px] font-black uppercase ${
+                  onlySelected ? 'bg-emerald-300 text-ink' : 'bg-[#0b0d13] text-muted hover:text-white'
+                }`}
+                onClick={() => setOnlySelected((current) => !current)}
+                type="button"
+              >
+                Solo seleccionadas
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                className="min-h-7 rounded-md border border-black bg-violet-300 px-2 text-[9px] font-black uppercase text-ink hover:bg-violet-200"
+                disabled={filteredCards.length === 0}
+                onClick={() => addCards(filteredCards)}
+                type="button"
+              >
+                + Añadir filtradas ({filteredCards.length})
+              </button>
+              <button
+                className="min-h-7 rounded-md border border-black bg-[#0b0d13] px-2 text-[9px] font-black uppercase text-rose-200 hover:bg-rose-300 hover:text-ink"
+                disabled={selectedIds.length === 0}
+                onClick={() => onChangeSelected([])}
+                type="button"
+              >
+                Limpiar todo
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-xl border-2 border-black bg-[#0b0d13] p-2.5">
+            <button
+              className="flex w-full items-center justify-between text-left text-[10px] font-black uppercase tracking-wider text-violet-200"
+              onClick={() => setShowBreakdown((current) => !current)}
+              type="button"
+            >
+              <span>Desglose por franquicia ({filteredFranchises.length})</span>
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showBreakdown ? 'rotate-180' : ''}`} />
+            </button>
+            {showBreakdown && (
+              <div className="mt-2 grid max-h-44 gap-1.5 overflow-y-auto pr-1">
+                {filteredFranchises.map((item) => {
+                  const allSelected = item.selectedCount === item.cards.length
+                  return (
+                    <div
+                      className="flex items-center justify-between gap-2 rounded-lg border border-black bg-[#121622] px-2.5 py-1.5 text-xs"
+                      key={`${idPrefix}-fr-${item.series}`}
+                    >
+                      <button
+                        className="min-w-0 flex-1 text-left"
+                        onClick={() => setSeriesFilter((current) => (current === item.series ? 'all' : item.series))}
+                        title="Filtrar cartas de esta franquicia"
+                        type="button"
+                      >
+                        <span className="block truncate font-bold text-white">{item.series}</span>
+                        <span className="text-[10px] text-muted">
+                          {item.selectedCount} / {item.cards.length} seleccionadas
+                        </span>
+                      </button>
+                      <button
+                        className={`shrink-0 rounded-md border border-black px-2 py-1 text-[9px] font-black uppercase ${
+                          allSelected
+                            ? 'bg-rose-300 text-ink'
+                            : 'bg-emerald-200 text-ink hover:bg-emerald-100'
+                        }`}
+                        onClick={() => (allSelected ? removeCards(item.cards) : addCards(item.cards))}
+                        type="button"
+                      >
+                        {allSelected ? 'Quitar todas' : '+ Toda la franquicia'}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="grid max-h-56 gap-1 overflow-y-auto rounded-xl border border-black bg-[#0b0d13] p-2">
+            {filteredCards.length === 0 ? (
+              <p className="p-2 text-xs text-muted">Sin cartas que coincidan con el filtro.</p>
+            ) : (
+              filteredCards.map((card) => {
+                const rarityMeta = rarityOptions.find((option) => option.value === card.rarity)
+                return (
+                  <label
+                    className="flex min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs text-white hover:bg-[#161b29]"
+                    key={`${idPrefix}-${card.id}`}
+                  >
+                    <input
+                      checked={selectedSet.has(card.id)}
+                      className="h-4 w-4 shrink-0 accent-violet-300"
+                      onChange={() => onChangeSelected(toggleId(selectedIds, card.id))}
+                      type="checkbox"
+                    />
+                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[8px] font-black ${rarityMeta?.pillClass ?? 'bg-slate-300 text-ink'}`}>
+                      {rarityMeta?.short ?? card.rarity}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-medium">{card.name}</span>
+                    <span className="shrink-0 text-[9px] text-muted">{card.series_name}</span>
+                  </label>
+                )
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </fieldset>
+  )
 }
 
 function BannerBackgroundField({
@@ -242,9 +681,13 @@ function toggleId(current: string[], id: string) {
 export function AdminBannersPanel({
   token,
   cards,
+  open,
+  onToggle,
 }: {
   token: string
   cards: BannerCardOption[]
+  open: boolean
+  onToggle: () => void
 }) {
   const showToast = useToast()
   const [banners, setBanners] = useState<BannerRecord[]>([])
@@ -257,6 +700,8 @@ export function AdminBannersPanel({
   const [savingPermanent, setSavingPermanent] = useState(false)
   const [uploadingTarget, setUploadingTarget] = useState<'permanent' | 'limited' | null>(null)
   const [error, setError] = useState('')
+  const [openPermanent, setOpenPermanent] = useState(true)
+  const [openLimitedEditor, setOpenLimitedEditor] = useState(true)
 
   const loadBanners = useCallback(async (resetPermanent = true) => {
     setLoading(true)
@@ -284,8 +729,14 @@ export function AdminBannersPanel({
   }, [loadBanners])
 
   const editBanner = (banner: BannerRecord) => {
-    const rates = { ...defaultRates }
-    for (const rate of banner.banner_rates) rates[rate.rarity] = String(rate.rate)
+    const rates: Record<CardRarity, string> = {
+      common: '0',
+      rare: '0',
+      epic: '0',
+      legendary: '0',
+      mythic: '0',
+    }
+    for (const rate of banner.banner_rates) rates[rate.rarity] = dbRateToPercentString(rate.rate)
     setForm({
       slug: banner.slug,
       name: banner.name,
@@ -304,7 +755,7 @@ export function AdminBannersPanel({
       pool_card_ids: banner.banner_pool_cards.map((item) => item.card_id),
     })
     setEditingId(banner.id)
-    window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' })
+    setOpenLimitedEditor(true)
   }
 
   const saveBanner = async (event: FormEvent<HTMLFormElement>) => {
@@ -321,7 +772,7 @@ export function AdminBannersPanel({
         daily_pull_limit: Number(form.daily_pull_limit),
         rates: rarityOptions.map(({ value }) => ({
           rarity: value,
-          rate: Number(form.rates[value]),
+          rate: percentToDbRate(form.rates[value]),
         })),
       }
       const path = editingId ? `/api/admin/banners/${editingId}` : '/api/admin/banners'
@@ -402,7 +853,7 @@ export function AdminBannersPanel({
         daily_pull_limit: Number(permanentForm.daily_pull_limit),
         rates: rarityOptions.map(({ value }) => ({
           rarity: value,
-          rate: Number(permanentForm.rates[value]),
+          rate: percentToDbRate(permanentForm.rates[value]),
         })),
       }
       await apiRequest<{ saved: boolean }>('/api/admin/banners/permanent', token, {
@@ -419,147 +870,140 @@ export function AdminBannersPanel({
     }
   }
 
-  const activeCards = cards.filter((card) => card.is_active)
+  const activeCards = useMemo(() => cards.filter((card) => card.is_active), [cards])
+  const selectedPoolCards = useMemo(() => {
+    if (form.pool_mode === 'dynamic') return activeCards
+    const poolSet = new Set(form.pool_card_ids)
+    return activeCards.filter((card) => poolSet.has(card.id))
+  }, [activeCards, form.pool_card_ids, form.pool_mode])
 
   return (
-    <section className="mt-10 scroll-mt-24 border-t-2 border-black pt-8" id="admin-banners">
-      <div className="mb-5">
-        <p className="text-[10px] font-black uppercase tracking-[0.22em] text-violet-200">
-          Administración de banners
-        </p>
-        <h2 className="mt-1 font-display text-2xl font-black uppercase">Banners</h2>
-        <p className="mt-2 max-w-3xl text-xs leading-5 text-muted">
-          Configura el banner permanente y los banners limitados: fondos, fechas, tasas de rareza y cartas.
-        </p>
-      </div>
-
+    <CollapsibleAdminSection
+      badge={`${banners.length} limitados`}
+      eyebrow="Administración de banners"
+      icon={<Sparkles aria-hidden="true" className="h-5 w-5" />}
+      id="admin-banners"
+      onToggle={onToggle}
+      open={open}
+      subtitle="Configura el banner permanente, los banners limitados, probabilidades reales (%) y selección por franquicias."
+      title="Banners"
+    >
       {error && (
         <p className="mb-4 border-2 border-rose-950 bg-rose-950/40 px-4 py-3 text-sm text-rose-100">
           {error}
         </p>
       )}
 
-      <form
-        className="mb-6 grid gap-4 border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000] sm:p-5"
-        onSubmit={(event) => void savePermanentBanner(event)}
-      >
-        <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="mb-6 border-2 border-black bg-[#0b0d13] shadow-[0_4px_0_#000]">
+        <button
+          aria-expanded={openPermanent}
+          className="flex w-full items-center justify-between gap-3 p-4 text-left hover:bg-[#141826]"
+          onClick={() => setOpenPermanent((current) => !current)}
+          type="button"
+        >
           <div>
-            <h3 className="font-display text-lg font-black uppercase">Banner permanente</h3>
-            <p className="mt-1 text-[10px] leading-4 text-muted">
-              Configura nombre, descripción, fondo, costo y tasas. El pool usa todas las cartas activas y no hay límite diario de tiradas.
+            <h3 className="font-display text-lg font-black uppercase text-white">Banner permanente</h3>
+            <p className="mt-0.5 text-[11px] text-muted">
+              Usa todas las cartas activas ({activeCards.length} cartas). Sin límite diario de tiradas.
             </p>
           </div>
-          <span className="border-2 border-black bg-[#202538] px-2.5 py-1 text-[9px] font-black uppercase text-violet-100">
-            {permanent?.slug ?? 'permanent'}
-          </span>
-        </div>
-
-        <div className="grid gap-4 xl:grid-cols-2">
-          <div className="grid gap-3">
-            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-              Nombre
-              <input
-                className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
-                disabled={savingPermanent}
-                maxLength={100}
-                onChange={(event) => setPermanentForm((current) => ({ ...current, name: event.target.value }))}
-                required
-                value={permanentForm.name}
-              />
-            </label>
-            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-              Descripción visible
-              <textarea
-                className="mt-2 min-h-16 w-full resize-y border-2 border-black bg-[#0b0d13] px-3 py-2 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
-                disabled={savingPermanent}
-                maxLength={1000}
-                onChange={(event) => setPermanentForm((current) => ({ ...current, description: event.target.value }))}
-                value={permanentForm.description}
-              />
-            </label>
-            <BannerBackgroundField
-              disabled={savingPermanent || uploadingTarget !== null}
-              idPrefix="permanent-banner"
-              onChange={(background_url) => setPermanentForm((current) => ({ ...current, background_url }))}
-              onFile={(file) => void uploadBannerBackground('permanent', file)}
-              uploading={uploadingTarget === 'permanent'}
-              value={permanentForm.background_url}
-            />
+          <div className="flex items-center gap-2">
+            <span className="border-2 border-black bg-[#202538] px-2.5 py-1 text-[9px] font-black uppercase text-violet-100">
+              {permanent?.slug ?? 'permanent'}
+            </span>
+            <ChevronDown className={`h-4 w-4 text-white transition-transform ${openPermanent ? 'rotate-180' : ''}`} />
           </div>
+        </button>
 
-          <div className="grid gap-3">
-            <div className="grid gap-3">
-              <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-                Costo (tickets)
-                <input
-                  className="mt-2 min-h-11 w-full border-2 border-black bg-[#0b0d13] px-3 text-sm text-white outline-none focus:border-violet-300"
-                  disabled={savingPermanent}
-                  max={100}
-                  min={1}
-                  onChange={(event) => setPermanentForm((current) => ({ ...current, cost_tickets: event.target.value }))}
-                  required
-                  type="number"
-                  value={permanentForm.cost_tickets}
+        {openPermanent && (
+          <form
+            className="grid gap-4 border-t-2 border-black p-4 sm:p-5"
+            onSubmit={(event) => void savePermanentBanner(event)}
+          >
+            <div className="grid gap-4 xl:grid-cols-2">
+              <div className="grid gap-3">
+                <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                  Nombre
+                  <input
+                    className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-panel px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
+                    disabled={savingPermanent}
+                    maxLength={100}
+                    onChange={(event) => setPermanentForm((current) => ({ ...current, name: event.target.value }))}
+                    required
+                    value={permanentForm.name}
+                  />
+                </label>
+                <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                  Descripción visible
+                  <textarea
+                    className="mt-2 min-h-16 w-full resize-y border-2 border-black bg-panel px-3 py-2 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
+                    disabled={savingPermanent}
+                    maxLength={1000}
+                    onChange={(event) => setPermanentForm((current) => ({ ...current, description: event.target.value }))}
+                    value={permanentForm.description}
+                  />
+                </label>
+                <BannerBackgroundField
+                  disabled={savingPermanent || uploadingTarget !== null}
+                  idPrefix="permanent-banner"
+                  onChange={(background_url) => setPermanentForm((current) => ({ ...current, background_url }))}
+                  onFile={(file) => void uploadBannerBackground('permanent', file)}
+                  uploading={uploadingTarget === 'permanent'}
+                  value={permanentForm.background_url}
                 />
-              </label>
-            </div>
-            <label className="flex cursor-pointer items-center gap-3 border-2 border-black bg-[#0e1119] px-3 py-3 text-xs font-bold text-white">
-              <input
-                checked={permanentForm.is_active}
-                className="h-4 w-4 accent-emerald-200"
-                disabled={savingPermanent}
-                onChange={(event) => setPermanentForm((current) => ({ ...current, is_active: event.target.checked }))}
-                type="checkbox"
-              />
-              Banner permanente activo
-            </label>
-            <fieldset className="border-2 border-black bg-[#0e1119] p-3">
-              <legend className="px-1 text-[10px] font-black uppercase tracking-wider text-muted">
-                Tasas de rareza (pesos relativos)
-              </legend>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                {rarityOptions.map(({ value, label }) => (
-                  <label className="text-[9px] font-bold text-muted" key={`permanent-${value}`}>
-                    {label}
-                    <input
-                      className="mt-1 min-h-10 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-2 text-xs text-white outline-none focus:border-violet-300"
-                      disabled={savingPermanent}
-                      max={1}
-                      min={0}
-                      onChange={(event) =>
-                        setPermanentForm((current) => ({
-                          ...current,
-                          rates: { ...current.rates, [value]: event.target.value },
-                        }))
-                      }
-                      required
-                      step="0.000001"
-                      type="number"
-                      value={permanentForm.rates[value]}
-                    />
-                  </label>
-                ))}
               </div>
-            </fieldset>
-            <button
-              className="inline-flex min-h-11 items-center justify-center gap-2 border-2 border-black bg-violet-300 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000] disabled:opacity-50"
-              disabled={savingPermanent || loading || uploadingTarget !== null}
-              type="submit"
-            >
-              {savingPermanent ? (
-                <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
-              ) : (
-                <Save aria-hidden="true" className="h-4 w-4" />
-              )}
-              Guardar banner permanente
-            </button>
-          </div>
-        </div>
-      </form>
 
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.2fr)]">
-        <div className="border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000] sm:p-5">
+              <div className="grid gap-3">
+                <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                  Costo (tickets)
+                  <input
+                    className="mt-2 min-h-11 w-full border-2 border-black bg-panel px-3 text-sm text-white outline-none focus:border-violet-300"
+                    disabled={savingPermanent}
+                    max={100}
+                    min={1}
+                    onChange={(event) => setPermanentForm((current) => ({ ...current, cost_tickets: event.target.value }))}
+                    required
+                    type="number"
+                    value={permanentForm.cost_tickets}
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center gap-3 border-2 border-black bg-[#0e1119] px-3 py-3 text-xs font-bold text-white">
+                  <input
+                    checked={permanentForm.is_active}
+                    className="h-4 w-4 accent-emerald-200"
+                    disabled={savingPermanent}
+                    onChange={(event) => setPermanentForm((current) => ({ ...current, is_active: event.target.checked }))}
+                    type="checkbox"
+                  />
+                  Banner permanente activo
+                </label>
+                <BannerRatesEditor
+                  disabled={savingPermanent}
+                  idPrefix="permanent"
+                  onChangeRates={(rates) => setPermanentForm((current) => ({ ...current, rates }))}
+                  poolCards={activeCards}
+                  rates={permanentForm.rates}
+                />
+                <button
+                  className="inline-flex min-h-11 items-center justify-center gap-2 border-2 border-black bg-violet-300 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000] disabled:opacity-50"
+                  disabled={savingPermanent || loading || uploadingTarget !== null}
+                  type="submit"
+                >
+                  {savingPermanent ? (
+                    <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Save aria-hidden="true" className="h-4 w-4" />
+                  )}
+                  Guardar banner permanente
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+      </div>
+
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(280px,0.72fr)_minmax(0,1.28fr)]">
+        <div className="border-2 border-black bg-[#0b0d13] p-4 shadow-[0_4px_0_#000] sm:p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
             <h3 className="font-display text-lg font-black uppercase">Banners existentes</h3>
             <button
@@ -567,6 +1011,7 @@ export function AdminBannersPanel({
               onClick={() => {
                 setEditingId(null)
                 setForm(emptyBannerForm())
+                setOpenLimitedEditor(true)
               }}
               type="button"
             >
@@ -587,7 +1032,9 @@ export function AdminBannersPanel({
             <div className="grid gap-2">
               {banners.map((banner) => (
                 <article
-                  className="flex min-w-0 items-center justify-between gap-3 border-2 border-black bg-[#0e1119] p-3"
+                  className={`flex min-w-0 items-center justify-between gap-3 border-2 border-black p-3 ${
+                    editingId === banner.id ? 'bg-[#1c2235]' : 'bg-[#0e1119]'
+                  }`}
                   key={banner.id}
                 >
                   <div className="min-w-0">
@@ -599,7 +1046,7 @@ export function AdminBannersPanel({
                       <h4 className="truncate text-xs font-black">{banner.name}</h4>
                     </div>
                     <p className="mt-1 truncate pl-5 text-[10px] text-muted">
-                      {banner.slug} · {banner.is_active ? 'Activo' : 'Inactivo'}
+                      {banner.slug} · {banner.is_active ? 'Activo' : 'Inactivo'} · {banner.pool_mode === 'dynamic' ? 'Dinámico' : `${banner.banner_pool_cards.length} cartas`}
                     </p>
                   </div>
                   <button
@@ -616,243 +1063,199 @@ export function AdminBannersPanel({
           )}
         </div>
 
-        <form
-          className="grid gap-4 border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000] sm:p-5"
-          onSubmit={(event) => void saveBanner(event)}
-        >
-          <div className="flex items-center gap-3">
-            <span className="grid h-10 w-10 place-items-center border-2 border-black bg-[#202538] text-violet-200">
-              {editingId ? <Pencil aria-hidden="true" className="h-4 w-4" /> : <Plus aria-hidden="true" className="h-5 w-5" />}
-            </span>
-            <div>
-              <h3 className="font-display text-lg font-black uppercase">
-                {editingId ? 'Editar banner' : 'Crear banner'}
-              </h3>
-              <p className="text-[10px] text-muted">Los banners limitados se configuran aparte del banner permanente.</p>
+        <div className="border-2 border-black bg-[#0b0d13] shadow-[0_4px_0_#000]">
+          <button
+            aria-expanded={openLimitedEditor}
+            className="flex w-full items-center justify-between gap-3 p-4 text-left hover:bg-[#141826] sm:p-5"
+            onClick={() => setOpenLimitedEditor((current) => !current)}
+            type="button"
+          >
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 place-items-center border-2 border-black bg-[#202538] text-violet-200">
+                {editingId ? <Pencil aria-hidden="true" className="h-4 w-4" /> : <Plus aria-hidden="true" className="h-5 w-5" />}
+              </span>
+              <div>
+                <h3 className="font-display text-lg font-black uppercase">
+                  {editingId ? 'Editar banner limitado' : 'Crear banner limitado'}
+                </h3>
+                <p className="text-[10px] text-muted">Configura fechas, tasas y cartas por franquicia o selección.</p>
+              </div>
             </div>
-          </div>
+            <ChevronDown className={`h-4 w-4 text-white transition-transform ${openLimitedEditor ? 'rotate-180' : ''}`} />
+          </button>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-              Nombre
-              <input
-                className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
-                maxLength={100}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    name: event.target.value,
-                    slug: current.slug || slugify(event.target.value),
-                  }))
-                }
-                required
-                value={form.name}
-              />
-            </label>
-            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-              Slug único
-              <input
-                className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
-                maxLength={100}
-                onChange={(event) => setForm((current) => ({ ...current, slug: slugify(event.target.value) }))}
-                pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
-                required
-                value={form.slug}
-              />
-            </label>
-          </div>
-
-          <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-            Descripción visible
-            <textarea
-              className="mt-2 min-h-16 w-full resize-y border-2 border-black bg-[#0b0d13] px-3 py-2 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
-              maxLength={1000}
-              onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))}
-              value={form.description}
-            />
-          </label>
-
-          <BannerBackgroundField
-            disabled={saving || uploadingTarget !== null}
-            idPrefix="limited-banner"
-            onChange={(background_url) => setForm((current) => ({ ...current, background_url }))}
-            onFile={(file) => void uploadBannerBackground('limited', file)}
-            uploading={uploadingTarget === 'limited'}
-            value={form.background_url}
-          />
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-              Inicio (opcional)
-              <input
-                className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-2 text-xs font-medium normal-case text-white outline-none focus:border-violet-300"
-                onChange={(event) => setForm((current) => ({ ...current, starts_at: event.target.value }))}
-                type="datetime-local"
-                value={form.starts_at}
-              />
-            </label>
-            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-              Fin (opcional)
-              <input
-                className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-2 text-xs font-medium normal-case text-white outline-none focus:border-violet-300"
-                onChange={(event) => setForm((current) => ({ ...current, ends_at: event.target.value }))}
-                type="datetime-local"
-                value={form.ends_at}
-              />
-            </label>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-              Costo (tickets)
-              <input
-                className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-sm text-white outline-none focus:border-violet-300"
-                max={100}
-                min={1}
-                onChange={(event) => setForm((current) => ({ ...current, cost_tickets: event.target.value }))}
-                required
-                type="number"
-                value={form.cost_tickets}
-              />
-            </label>
-            <label className="text-[10px] font-black uppercase tracking-wider text-muted">
-              Pool de cartas
-              <select
-                className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-2 text-xs font-medium normal-case text-white outline-none focus:border-violet-300"
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    pool_mode: event.target.value as BannerForm['pool_mode'],
-                  }))
-                }
-                value={form.pool_mode}
-              >
-                <option value="selected">Cartas seleccionadas</option>
-                <option value="dynamic">Todas las cartas activas</option>
-              </select>
-            </label>
-          </div>
-
-          <fieldset className="border-2 border-black bg-[#0e1119] p-3">
-            <legend className="px-1 text-[10px] font-black uppercase tracking-wider text-muted">
-              Tasas de rareza (pesos relativos)
-            </legend>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-              {rarityOptions.map(({ value, label }) => (
-                <label className="text-[9px] font-bold text-muted" key={value}>
-                  {label}
+          {openLimitedEditor && (
+            <form
+              className="grid gap-4 border-t-2 border-black p-4 sm:p-5"
+              onSubmit={(event) => void saveBanner(event)}
+            >
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                  Nombre
                   <input
-                    className="mt-1 min-h-10 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-2 text-xs text-white outline-none focus:border-violet-300"
-                    max={1}
-                    min={0}
+                    className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-panel px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
+                    maxLength={100}
                     onChange={(event) =>
                       setForm((current) => ({
                         ...current,
-                        rates: { ...current.rates, [value]: event.target.value },
+                        name: event.target.value,
+                        slug: current.slug || slugify(event.target.value),
                       }))
                     }
                     required
-                    step="0.000001"
-                    type="number"
-                    value={form.rates[value]}
+                    value={form.name}
                   />
                 </label>
-              ))}
-            </div>
-          </fieldset>
-
-          <fieldset className="border-2 border-black bg-[#0e1119] p-3">
-            <legend className="px-1 text-[10px] font-black uppercase tracking-wider text-muted">
-              Cartas destacadas del banner
-            </legend>
-            <div className="grid max-h-40 gap-1 overflow-y-auto">
-              {activeCards.length === 0 ? (
-                <p className="text-xs text-muted">Primero crea cartas activas en el catálogo.</p>
-              ) : (
-                activeCards.map((card) => (
-                  <label className="flex min-w-0 cursor-pointer items-center gap-2 py-1 text-xs text-white" key={`featured-${card.id}`}>
-                    <input
-                      checked={form.featured_card_ids.includes(card.id)}
-                      className="h-4 w-4 shrink-0 accent-violet-300"
-                      onChange={() =>
-                        setForm((current) => ({
-                          ...current,
-                          featured_card_ids: toggleId(current.featured_card_ids, card.id),
-                        }))
-                      }
-                      type="checkbox"
-                    />
-                    <span className="truncate">{card.name}</span>
-                    <span className="shrink-0 text-[9px] text-muted">{card.series_name}</span>
-                  </label>
-                ))
-              )}
-            </div>
-          </fieldset>
-
-          {form.pool_mode === 'selected' && (
-            <fieldset className="border-2 border-black bg-[#0e1119] p-3">
-              <legend className="px-1 text-[10px] font-black uppercase tracking-wider text-muted">
-                Cartas disponibles para tiradas
-              </legend>
-              <div className="grid max-h-52 gap-1 overflow-y-auto">
-                {activeCards.length === 0 ? (
-                  <p className="text-xs text-muted">Primero crea cartas activas en el catálogo.</p>
-                ) : (
-                  activeCards.map((card) => (
-                    <label className="flex min-w-0 cursor-pointer items-center gap-2 py-1 text-xs text-white" key={`pool-${card.id}`}>
-                      <input
-                        checked={form.pool_card_ids.includes(card.id)}
-                        className="h-4 w-4 shrink-0 accent-violet-300"
-                        onChange={() =>
-                          setForm((current) => ({
-                            ...current,
-                            pool_card_ids: toggleId(current.pool_card_ids, card.id),
-                          }))
-                        }
-                        type="checkbox"
-                      />
-                      <span className="truncate">{card.name}</span>
-                      <span className="shrink-0 text-[9px] text-muted">{card.series_name} · {card.rarity}</span>
-                    </label>
-                  ))
-                )}
+                <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                  Slug único
+                  <input
+                    className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-panel px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
+                    maxLength={100}
+                    onChange={(event) => setForm((current) => ({ ...current, slug: slugify(event.target.value) }))}
+                    pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+                    required
+                    value={form.slug}
+                  />
+                </label>
               </div>
-            </fieldset>
-          )}
 
-          <label className="flex cursor-pointer items-center gap-3 border-2 border-black bg-[#0e1119] px-3 py-3 text-xs font-bold text-white">
-            <input
-              checked={form.is_active}
-              className="h-4 w-4 accent-emerald-200"
-              onChange={(event) => setForm((current) => ({ ...current, is_active: event.target.checked }))}
-              type="checkbox"
-            />
-            Activar banner (respeta las fechas configuradas)
-          </label>
+              <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                Descripción visible
+                <textarea
+                  className="mt-2 min-h-16 w-full resize-y border-2 border-black bg-panel px-3 py-2 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
+                  maxLength={1000}
+                  onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))}
+                  value={form.description}
+                />
+              </label>
 
-          <button
-            className="inline-flex min-h-12 items-center justify-center gap-2 border-2 border-black bg-emerald-200 px-4 text-sm font-black text-ink shadow-[0_3px_0_#000] disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={saving || loading}
-            type="submit"
-          >
-            {saving ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Save aria-hidden="true" className="h-4 w-4" />}
-            {saving ? 'Guardando...' : editingId ? 'Guardar cambios' : 'Crear banner'}
-          </button>
-          {editingId && (
-            <button
-              className="min-h-10 border-2 border-black bg-panel px-3 text-xs font-bold text-muted hover:text-white"
-              onClick={() => {
-                setEditingId(null)
-                setForm(emptyBannerForm())
-              }}
-              type="button"
-            >
-              Cancelar edición
-            </button>
+              <BannerBackgroundField
+                disabled={saving || uploadingTarget !== null}
+                idPrefix="limited-banner"
+                onChange={(background_url) => setForm((current) => ({ ...current, background_url }))}
+                onFile={(file) => void uploadBannerBackground('limited', file)}
+                uploading={uploadingTarget === 'limited'}
+                value={form.background_url}
+              />
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                  Inicio (opcional)
+                  <input
+                    className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-panel px-2 text-xs font-medium normal-case text-white outline-none focus:border-violet-300"
+                    onChange={(event) => setForm((current) => ({ ...current, starts_at: event.target.value }))}
+                    type="datetime-local"
+                    value={form.starts_at}
+                  />
+                </label>
+                <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                  Fin (opcional)
+                  <input
+                    className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-panel px-2 text-xs font-medium normal-case text-white outline-none focus:border-violet-300"
+                    onChange={(event) => setForm((current) => ({ ...current, ends_at: event.target.value }))}
+                    type="datetime-local"
+                    value={form.ends_at}
+                  />
+                </label>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                  Costo (tickets)
+                  <input
+                    className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-panel px-3 text-sm text-white outline-none focus:border-violet-300"
+                    max={100}
+                    min={1}
+                    onChange={(event) => setForm((current) => ({ ...current, cost_tickets: event.target.value }))}
+                    required
+                    type="number"
+                    value={form.cost_tickets}
+                  />
+                </label>
+                <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                  Pool de cartas
+                  <select
+                    className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-panel px-2 text-xs font-medium normal-case text-white outline-none focus:border-violet-300"
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        pool_mode: event.target.value as BannerForm['pool_mode'],
+                      }))
+                    }
+                    value={form.pool_mode}
+                  >
+                    <option value="selected">Selección por cartas o franquicias</option>
+                    <option value="dynamic">Todas las cartas activas</option>
+                  </select>
+                </label>
+              </div>
+
+              <BannerRatesEditor
+                disabled={saving}
+                idPrefix="limited"
+                onChangeRates={(rates) => setForm((current) => ({ ...current, rates }))}
+                poolCards={selectedPoolCards}
+                rates={form.rates}
+              />
+
+              <BannerCardSelector
+                cards={activeCards}
+                description="Cartas que aparecen en la portada y vista previa del banner. Puedes buscar, filtrar por rareza o añadir franquicias completas."
+                idPrefix="featured"
+                onChangeSelected={(featured_card_ids) =>
+                  setForm((current) => ({ ...current, featured_card_ids }))
+                }
+                selectedIds={form.featured_card_ids}
+                title="Cartas destacadas del banner"
+              />
+
+              {form.pool_mode === 'selected' && (
+                <BannerCardSelector
+                  cards={activeCards}
+                  description="Cartas elegibles para salir en las tiradas. Útil para armar banners por franquicia o temática en segundos."
+                  idPrefix="pool"
+                  onChangeSelected={(pool_card_ids) =>
+                    setForm((current) => ({ ...current, pool_card_ids }))
+                  }
+                  selectedIds={form.pool_card_ids}
+                  title="Cartas disponibles para tiradas (Pool)"
+                />
+              )}
+
+              <label className="flex cursor-pointer items-center gap-3 border-2 border-black bg-[#0e1119] px-3 py-3 text-xs font-bold text-white">
+                <input
+                  checked={form.is_active}
+                  className="h-4 w-4 accent-emerald-200"
+                  onChange={(event) => setForm((current) => ({ ...current, is_active: event.target.checked }))}
+                  type="checkbox"
+                />
+                Activar banner (respeta las fechas configuradas)
+              </label>
+
+              <button
+                className="inline-flex min-h-12 items-center justify-center gap-2 border-2 border-black bg-emerald-200 px-4 text-sm font-black text-ink shadow-[0_3px_0_#000] disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={saving || loading}
+                type="submit"
+              >
+                {saving ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Save aria-hidden="true" className="h-4 w-4" />}
+                {saving ? 'Guardando...' : editingId ? 'Guardar cambios' : 'Crear banner'}
+              </button>
+              {editingId && (
+                <button
+                  className="min-h-10 border-2 border-black bg-panel px-3 text-xs font-bold text-muted hover:text-white"
+                  onClick={() => {
+                    setEditingId(null)
+                    setForm(emptyBannerForm())
+                  }}
+                  type="button"
+                >
+                  Cancelar edición
+                </button>
+              )}
+            </form>
           )}
-        </form>
+        </div>
       </div>
-    </section>
+    </CollapsibleAdminSection>
   )
 }

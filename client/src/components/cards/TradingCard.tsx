@@ -67,7 +67,9 @@ const rarityStyles: Record<
 
 export function TradingCard({
   card,
+  className,
   compact = false,
+  copyCount,
   display = 'standard',
   imageEffect = 'normal',
   imageZoom = 1,
@@ -76,7 +78,9 @@ export function TradingCard({
   onToggleFavorite,
 }: {
   card: TradingCardData
+  className?: string
   compact?: boolean
+  copyCount?: number
   display?: 'standard' | 'image' | 'back'
   imageEffect?: 'normal' | 'silhouette'
   imageZoom?: number
@@ -85,34 +89,50 @@ export function TradingCard({
   onToggleFavorite?: () => void
 }) {
   const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null)
-  const rarity = rarityStyles[card.rarity]
-  const label = display === 'back'
+  const rarity = rarityStyles[card.rarity] ?? rarityStyles.common
+  const isBack = display === 'back'
+  const hasMultipleCopies = display === 'standard' && copyCount !== undefined && copyCount > 1
+  const label = isBack
     ? 'Carta oculta'
     : display === 'image'
       ? 'Imagen del reto'
-      : `${card.name}, rareza ${rarity.label}${card.is_untradeable ? ', intransferible' : ''}`
+      : `${card.name}, rareza ${rarity.label}${card.is_untradeable ? ', intransferible' : ''}${hasMultipleCopies ? `, ${copyCount} copias` : ''}`
 
   return (
     <article
       aria-label={label}
-      className={`relative isolate flex aspect-[2/3] w-full max-w-[190px] flex-col overflow-hidden rounded-2xl border-2 border-black bg-[#0b0d13] ${rarity.glow}`}
+      className={`relative isolate flex aspect-[2/3] w-full flex-col overflow-hidden rounded-2xl border-2 border-black bg-[#0b0d13] ${
+        isBack
+          ? 'shadow-[0_4px_0_#000,0_0_24px_rgba(196,181,253,0.2)]'
+          : rarity.glow
+      } ${className ?? 'max-w-[190px]'}`}
       data-trading-card
     >
-      <div className={`flex h-full min-h-0 flex-col overflow-hidden rounded-[14px] border-2 ${rarity.frame} bg-[#121622]`}>
-        <div className={`h-1.5 w-full shrink-0 ${rarity.bar}`} />
+      <div
+        className={`flex h-full min-h-0 flex-col overflow-hidden rounded-[14px] border-2 ${
+          isBack ? 'border-violet-300/80 bg-[#141827]' : `${rarity.frame} bg-[#121622]`
+        }`}
+      >
+        <div className={`h-1.5 w-full shrink-0 ${isBack ? 'bg-violet-300' : rarity.bar}`} />
 
         <div className="relative min-h-0 flex-1 overflow-hidden bg-[#1a2030]">
-          {display === 'back' ? (
-            <div className="grid h-full w-full place-items-center bg-[radial-gradient(circle_at_50%_35%,rgba(196,181,253,0.16),transparent_65%)] text-violet-200/50">
-              <Sparkles aria-hidden="true" className="h-10 w-10" />
+          {isBack ? (
+            <div className="panel-grid relative grid h-full w-full place-items-center bg-[radial-gradient(circle_at_50%_40%,rgba(196,181,253,0.22),rgba(18,22,34,0.92)_72%)] p-3 text-violet-200">
+              <div className="pointer-events-none flex h-full w-full items-center justify-center rounded-xl border border-violet-300/25">
+                <div className="grid h-16 w-16 place-items-center rounded-full border-2 border-violet-300/50 bg-[#0b0d13]/75 shadow-[0_0_24px_rgba(196,181,253,0.25)]">
+                  <Sparkles aria-hidden="true" className="h-7 w-7 text-violet-200" />
+                </div>
+              </div>
             </div>
           ) : card.image_url && failedImageUrl !== card.image_url ? (
             <img
               alt={card.name}
-              className={`h-full w-full object-cover object-top transition-transform duration-300 ${
-                imageEffect === 'silhouette' ? 'grayscale brightness-0' : ''
+              className={`h-full w-full select-none object-cover object-top transition-transform duration-300 ${
+                imageEffect === 'silhouette' ? 'pointer-events-none invert' : ''
               }`}
+              draggable={false}
               loading="lazy"
+              onDragStart={(event) => event.preventDefault()}
               onError={() => setFailedImageUrl(card.image_url)}
               referrerPolicy="no-referrer"
               src={card.image_url}
@@ -158,9 +178,24 @@ export function TradingCard({
           )}
 
           {display === 'standard' && card.is_untradeable && (
-            <span className="absolute bottom-2 left-2 inline-flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-lg border-2 border-black bg-rose-300 px-1.5 py-1 text-[8px] font-black uppercase tracking-wide text-ink shadow-[0_2px_0_#000]">
+            <span
+              className={`absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-lg border-2 border-black bg-rose-300 px-1.5 py-1 text-[8px] font-black uppercase tracking-wide text-ink shadow-[0_2px_0_#000] ${
+                hasMultipleCopies ? 'max-w-[calc(100%-3.5rem)]' : 'max-w-[calc(100%-1rem)]'
+              }`}
+            >
               <LockKeyhole aria-hidden="true" className="h-3 w-3 shrink-0" />
               <span className="truncate">Intransferible</span>
+            </span>
+          )}
+
+          {hasMultipleCopies && (
+            <span
+              aria-hidden="true"
+              className={`absolute bottom-2 right-2 inline-flex items-center justify-center rounded-lg border-2 border-black bg-[#0b0d13]/95 px-1.5 font-black tabular-nums text-violet-200 shadow-[0_2px_0_#000] ${
+                compact ? 'h-5 min-w-6 text-[9px]' : 'h-6 min-w-7 text-[10px]'
+              }`}
+            >
+              x{copyCount}
             </span>
           )}
         </div>
@@ -170,9 +205,11 @@ export function TradingCard({
             <h3 className={`truncate font-black text-white ${compact ? 'text-[11px]' : 'text-xs'}`} title={card.name}>
               {card.name}
             </h3>
-            <p className="mt-0.5 truncate text-[9px] font-bold uppercase tracking-wide text-muted" title={card.series_name}>
-              {card.series_name}
-            </p>
+            {card.series_name && (
+              <p className="mt-0.5 truncate text-[9px] font-bold uppercase tracking-wide text-muted" title={card.series_name}>
+                {card.series_name}
+              </p>
+            )}
           </div>
         )}
       </div>

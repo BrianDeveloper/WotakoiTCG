@@ -33,14 +33,13 @@ const durationOptions = [
   { seconds: 604800, label: '7 días' },
 ]
 
-export function AuctionPanel() {
+export function AuctionPanel({ standalone = false }: { standalone?: boolean }) {
   const { session, user } = useAuth()
   const { refresh: refreshHome } = useHomeData()
   const showToast = useToast()
   const token = session?.access_token ?? ''
   const [auctions, setAuctions] = useState<Auction[]>([])
   const [inventory, setInventory] = useState<InventoryCard[]>([])
-  const [listedCardIds, setListedCardIds] = useState<string[]>([])
   const [startingPrice, setStartingPrice] = useState('')
   const [buyoutPrice, setBuyoutPrice] = useState('')
   const [duration, setDuration] = useState(86400)
@@ -55,14 +54,12 @@ export function AuctionPanel() {
     setLoading(true)
     setError('')
     try {
-      const [auctionResult, collection, listings] = await Promise.all([
+      const [auctionResult, collection] = await Promise.all([
         apiRequest<{ auctions: Auction[] }>('/api/market/auctions', token),
         apiRequest<{ cards: InventoryCard[] }>('/api/collection', token),
-        apiRequest<{ listings: Array<{ user_card_id: string }> }>('/api/market/listings', token),
       ])
       setAuctions(auctionResult.auctions)
       setInventory(collection.cards)
-      setListedCardIds(listings.listings.map((item) => item.user_card_id))
     } catch (loadError) {
       console.error('Unable to load auctions.', loadError)
       setError(loadError instanceof Error ? loadError.message : 'No se pudieron cargar las subastas.')
@@ -80,10 +77,7 @@ export function AuctionPanel() {
     [auctions],
   )
   const eligibleInventory = inventory.filter(
-    (card) =>
-      !card.is_untradeable &&
-      !listedCardIds.includes(card.userCardId) &&
-      !activeAuctionCardIds.has(card.userCardId),
+    (card) => !card.is_untradeable && !activeAuctionCardIds.has(card.userCardId),
   )
   const validStartingPrice = /^[1-9]\d{0,14}$/.test(startingPrice)
   const validBuyoutPrice = !buyoutPrice || /^[1-9]\d{0,14}$/.test(buyoutPrice)
@@ -158,7 +152,7 @@ export function AuctionPanel() {
   }
 
   return (
-    <section className="mt-10 border-t-2 border-black pt-8">
+    <section className={standalone ? '' : 'mt-10 border-t-2 border-black pt-8'}>
       <div className="mb-5">
         <p className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-violet-200">
           <Gavel aria-hidden="true" className="h-4 w-4" />

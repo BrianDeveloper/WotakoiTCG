@@ -2,7 +2,7 @@ create extension if not exists pgtap with schema extensions;
 
 begin;
 
-select extensions.plan(34);
+select extensions.plan(33);
 
 insert into auth.users (
   id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -98,39 +98,17 @@ select extensions.throws_ok(
   'The daily reward for this minigame has been used.',
   'the daily guess reward cannot be replayed'
 );
-select extensions.lives_ok(
-  $$insert into minigame_test_state values (
-    'practice',
-    public.start_minigame_session(
-      '00000000-0000-0000-0000-000000000401',
-      'guess_character',
-      true,
-      '{"imageUrl":"https://example.invalid/b.webp","attemptLimit":5}'::jsonb,
-      '{"answer":"Character B","seriesName":"Series B"}'::jsonb
-    )
+select extensions.throws_ok(
+  $$select public.start_minigame_session(
+    '00000000-0000-0000-0000-000000000401',
+    'guess_character',
+    true,
+    '{"imageUrl":"https://example.invalid/b.webp","attemptLimit":5}'::jsonb,
+    '{"answer":"Character B","seriesName":"Series B"}'::jsonb
   )$$,
-  'practice mode can start after the daily challenge'
-);
-select extensions.lives_ok(
-  $$insert into minigame_test_state values (
-    'practice_result',
-    public.submit_minigame_answer(
-      '00000000-0000-0000-0000-000000000401',
-      ((select value from minigame_test_state where key = 'practice')->>'sessionId')::uuid,
-      '{"answer":"Character B"}'::jsonb
-    )
-  )$$,
-  'practice answers are validated'
-);
-select extensions.is(
-  ((select value from minigame_test_state where key = 'practice_result')->>'coinsAwarded')::integer,
-  0,
-  'practice mode never awards coins'
-);
-select extensions.is(
-  (select coins from public.wallets where user_id = '00000000-0000-0000-0000-000000000401'),
-  90::bigint,
-  'practice leaves the wallet unchanged'
+  'P0001',
+  'Practice mode is not available.',
+  'practice mode is disabled'
 );
 
 select extensions.lives_ok(
@@ -183,6 +161,18 @@ select extensions.is(
   ((select value from minigame_test_state where key = 'silhouette_3')->>'coinsAwarded')::integer,
   40,
   'Silhouette Express awards 20 coins per correct answer'
+);
+select extensions.throws_ok(
+  $$select public.start_minigame_session(
+    '00000000-0000-0000-0000-000000000401',
+    'silhouette_express',
+    false,
+    '{"rounds":[{"round":1}]}'::jsonb,
+    '{"rounds":[{"answer":"Character A"}]}'::jsonb
+  )$$,
+  'P0001',
+  'The daily reward for this minigame has been used.',
+  'Silhouette Express can only be played once per day'
 );
 
 select extensions.lives_ok(
@@ -277,8 +267,8 @@ select extensions.lives_ok(
 );
 select extensions.is(
   ((select value from minigame_test_state where key = 'memory_complete')->>'coinsAwarded')::integer,
-  60,
-  'Memory awards 60 coins once the board is complete'
+  50,
+  'Memory awards 50 coins once the board is complete in 6 moves'
 );
 select extensions.throws_ok(
   $$select public.start_minigame_session(
@@ -340,9 +330,21 @@ select extensions.is(
   50,
   'Trivia awards 10 coins per correct answer'
 );
+select extensions.throws_ok(
+  $$select public.start_minigame_session(
+    '00000000-0000-0000-0000-000000000401',
+    'series_trivia',
+    false,
+    '{"rounds":[{"question":"Q1","choices":["Series A","Series B","Series C","Series D"]}]}'::jsonb,
+    '{"rounds":[{"answer":"Series A"}]}'::jsonb
+  )$$,
+  'P0001',
+  'The daily reward for this minigame has been used.',
+  'Trivia can only be played once per day'
+);
 select extensions.is(
   (select coins from public.wallets where user_id = '00000000-0000-0000-0000-000000000401'),
-  240::bigint,
+  230::bigint,
   'all earned minigame rewards settle in the wallet'
 );
 

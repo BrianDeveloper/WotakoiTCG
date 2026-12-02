@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
-import { CalendarDays, ExternalLink, LoaderCircle, LockKeyhole, Pencil, Plus, Search, ShieldCheck, Trash2, Users, X } from 'lucide-react'
+import { CalendarDays, ExternalLink, Layers3, ListChecks, LoaderCircle, LockKeyhole, Pencil, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Users, X } from 'lucide-react'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
 import { useAuth } from '../../auth/useAuth'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
 import { AdminBannersPanel } from './AdminBannersPanel'
 import { AdminAdventCalendarPanel } from './AdminAdventCalendarPanel'
+import { AdminQuestsPanel } from './AdminQuestsPanel'
+import { CollapsibleAdminSection } from './CollapsibleAdminSection'
 
 type AdminCard = TradingCardData & {
   slug: string
@@ -76,12 +78,12 @@ const emptyForm: CardForm = {
   is_active: true,
 }
 
-const rarityOptions: Array<{ value: CardRarity; label: string }> = [
-  { value: 'common', label: 'Común' },
-  { value: 'rare', label: 'Rara' },
-  { value: 'epic', label: 'Épica' },
-  { value: 'legendary', label: 'Legendaria' },
-  { value: 'mythic', label: 'Mítica' },
+const rarityOptions: Array<{ value: CardRarity; label: string; short: string; pillClass: string }> = [
+  { value: 'common', label: 'Común', short: 'C', pillClass: 'bg-slate-300 text-ink' },
+  { value: 'rare', label: 'Rara', short: 'R', pillClass: 'bg-sky-300 text-ink' },
+  { value: 'epic', label: 'Épica', short: 'SR', pillClass: 'bg-[#c4b5fd] text-ink' },
+  { value: 'legendary', label: 'Legendaria', short: 'SSR', pillClass: 'bg-amber-300 text-ink' },
+  { value: 'mythic', label: 'Mítica', short: 'UR', pillClass: 'bg-rose-300 text-ink' },
 ]
 
 function slugify(value: string) {
@@ -137,6 +139,7 @@ function CardEditorForm({
   isAuthorized,
   submitLabel,
   idPrefix,
+  existingSeries,
 }: {
   form: CardForm
   setForm: Dispatch<SetStateAction<CardForm>>
@@ -145,9 +148,13 @@ function CardEditorForm({
   isAuthorized: boolean
   submitLabel: string
   idPrefix: string
+  existingSeries: string[]
 }) {
   const fieldClass = 'mt-2 min-h-11 w-full border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300'
   const labelClass = 'text-[10px] font-black uppercase tracking-wider text-muted'
+  const matchedSeries = existingSeries.find(
+    (series) => series.toLocaleLowerCase() === form.series_name.trim().toLocaleLowerCase(),
+  ) ?? ''
 
   return (
     <form className="grid gap-3" onSubmit={onSubmit}>
@@ -166,17 +173,46 @@ function CardEditorForm({
           value={form.name}
         />
       </label>
-      <label className={labelClass} htmlFor={`${idPrefix}-series`}>
-        Serie
-        <input
-          className={fieldClass}
-          id={`${idPrefix}-series`}
-          maxLength={120}
-          onChange={(event) => setForm((current) => ({ ...current, series_name: event.target.value }))}
-          required
-          value={form.series_name}
-        />
-      </label>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className={labelClass} htmlFor={`${idPrefix}-existing-series`}>
+          Franquicia existente
+          <select
+            className={fieldClass}
+            id={`${idPrefix}-existing-series`}
+            onChange={(event) => {
+              if (event.target.value) {
+                setForm((current) => ({ ...current, series_name: event.target.value }))
+              }
+            }}
+            value={matchedSeries}
+          >
+            <option value="">Nueva / escribir manualmente</option>
+            {existingSeries.map((series) => (
+              <option key={`${idPrefix}-opt-${series}`} value={series}>
+                {series}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className={labelClass} htmlFor={`${idPrefix}-series`}>
+          Serie / Franquicia
+          <input
+            className={fieldClass}
+            id={`${idPrefix}-series`}
+            list={`${idPrefix}-series-datalist`}
+            maxLength={120}
+            onChange={(event) => setForm((current) => ({ ...current, series_name: event.target.value }))}
+            placeholder="Nombre de la franquicia"
+            required
+            value={form.series_name}
+          />
+          <datalist id={`${idPrefix}-series-datalist`}>
+            {existingSeries.map((series) => (
+              <option key={`${idPrefix}-dl-${series}`} value={series} />
+            ))}
+          </datalist>
+        </label>
+      </div>
       <label className={labelClass} htmlFor={`${idPrefix}-slug`}>
         Slug único
         <input
@@ -209,6 +245,25 @@ function CardEditorForm({
           value={form.image_url}
         />
       </label>
+      <div className="flex items-center gap-4 border-2 border-black bg-[#0b0d13] p-3">
+        <div className="w-20 shrink-0">
+          <TradingCard
+            card={{
+              id: form.slug || 'preview',
+              name: form.name || 'Vista previa',
+              series_name: form.series_name || 'Serie',
+              rarity: form.rarity,
+              image_url: form.image_url.trim() || null,
+              is_untradeable: form.is_untradeable,
+            }}
+            compact
+          />
+        </div>
+        <div className="min-w-0 flex-1 text-[11px] leading-5 text-muted">
+          <p className="font-black uppercase text-white">Vista previa en tiempo real</p>
+          <p className="mt-1">Verifica encuadre, rareza y estado antes de guardar los cambios.</p>
+        </div>
+      </div>
       <label className={labelClass} htmlFor={`${idPrefix}-rarity`}>
         Rareza
         <select
@@ -271,6 +326,7 @@ export function AdminPage() {
   const [castImportStats, setCastImportStats] = useState<CastImportStats | null>(null)
   const [queue, setQueue] = useState<QueueCard[]>([])
   const [globalRarity, setGlobalRarity] = useState<CardRarity>('common')
+  const [globalSeries, setGlobalSeries] = useState('')
   const [form, setForm] = useState<CardForm>(emptyForm)
   const [editingCardId, setEditingCardId] = useState<string | null>(null)
   const [isSearching, setIsSearching] = useState(false)
@@ -279,6 +335,100 @@ export function AdminPage() {
   const [isSavingBatch, setIsSavingBatch] = useState(false)
   const [isLoadingCards, setIsLoadingCards] = useState(true)
   const [pageError, setPageError] = useState('')
+  const [openSections, setOpenSections] = useState({
+    importSearch: true,
+    importQueue: true,
+    existingCards: true,
+    banners: false,
+    quests: false,
+    advent: false,
+  })
+
+  // Existing catalog filters (Lumina-inspired)
+  const [catalogQuery, setCatalogQuery] = useState('')
+  const [catalogSeriesQuery, setCatalogSeriesQuery] = useState('')
+  const [catalogSeriesFilter, setCatalogSeriesFilter] = useState('all')
+  const [catalogRarities, setCatalogRarities] = useState<Set<CardRarity>>(new Set())
+  const [catalogTransferFilter, setCatalogTransferFilter] = useState<'all' | 'tradeable' | 'untradeable'>('all')
+  const [catalogActiveFilter, setCatalogActiveFilter] = useState<'all' | 'active' | 'inactive'>('all')
+  const [catalogSort, setCatalogSort] = useState<'newest' | 'oldest' | 'name' | 'series' | 'rarity'>('newest')
+  const [visibleCatalogCount, setVisibleCatalogCount] = useState(60)
+
+  const toggleSection = (key: keyof typeof openSections) => {
+    setOpenSections((current) => ({ ...current, [key]: !current[key] }))
+  }
+
+  const jumpToSection = (key: keyof typeof openSections, elementId: string) => {
+    setOpenSections((current) => ({ ...current, [key]: true }))
+    window.setTimeout(() => {
+      document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 40)
+  }
+
+  const catalogSeriesOptions = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const card of cards) {
+      const series = card.series_name.trim()
+      if (series) counts.set(series, (counts.get(series) ?? 0) + 1)
+    }
+    return [...counts.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0], 'es'))
+      .map(([series, count]) => ({ series, count }))
+  }, [cards])
+
+  const filteredCatalogCards = useMemo(() => {
+    const nameQuery = catalogQuery.trim().toLocaleLowerCase()
+    const seriesQuery = catalogSeriesQuery.trim().toLocaleLowerCase()
+    const filtered = cards.filter((card) => {
+      if (catalogRarities.size > 0 && !catalogRarities.has(card.rarity)) return false
+      if (catalogSeriesFilter !== 'all' && card.series_name.trim() !== catalogSeriesFilter) return false
+      if (catalogTransferFilter === 'tradeable' && card.is_untradeable) return false
+      if (catalogTransferFilter === 'untradeable' && !card.is_untradeable) return false
+      if (catalogActiveFilter === 'active' && !card.is_active) return false
+      if (catalogActiveFilter === 'inactive' && card.is_active) return false
+      if (nameQuery && !`${card.name} ${card.slug}`.toLocaleLowerCase().includes(nameQuery)) return false
+      if (seriesQuery && !card.series_name.toLocaleLowerCase().includes(seriesQuery)) return false
+      return true
+    })
+    return filtered.sort((first, second) => {
+      if (catalogSort === 'name') return first.name.localeCompare(second.name, 'es')
+      if (catalogSort === 'series') return first.series_name.localeCompare(second.series_name, 'es')
+      if (catalogSort === 'rarity') {
+        const order: Record<CardRarity, number> = { mythic: 0, legendary: 1, epic: 2, rare: 3, common: 4 }
+        return order[first.rarity] - order[second.rarity]
+      }
+      const diff = Date.parse(second.created_at) - Date.parse(first.created_at)
+      return catalogSort === 'newest' ? diff : -diff
+    })
+  }, [
+    cards,
+    catalogActiveFilter,
+    catalogQuery,
+    catalogRarities,
+    catalogSeriesFilter,
+    catalogSeriesQuery,
+    catalogSort,
+    catalogTransferFilter,
+  ])
+
+  const toggleCatalogRarity = (rarity: CardRarity) => {
+    setCatalogRarities((current) => {
+      const next = new Set(current)
+      if (next.has(rarity)) next.delete(rarity)
+      else next.add(rarity)
+      return next
+    })
+  }
+
+  const clearCatalogFilters = () => {
+    setCatalogQuery('')
+    setCatalogSeriesQuery('')
+    setCatalogSeriesFilter('all')
+    setCatalogRarities(new Set())
+    setCatalogTransferFilter('all')
+    setCatalogActiveFilter('all')
+    setCatalogSort('newest')
+  }
 
   const loadCards = useCallback(async () => {
     if (!token) return
@@ -569,10 +719,11 @@ export function AdminPage() {
         },
       )
       const previousSlug = cardId ? cards.find((card) => card.id === cardId)?.slug : undefined
-      setCards((current) => [
-        response.card,
-        ...current.filter((card) => card.id !== response.card.id),
-      ].slice(0, 100))
+      setCards((current) =>
+        cardId
+          ? current.map((card) => (card.id === response.card.id ? response.card : card))
+          : [response.card, ...current],
+      )
       setExistingSlugs((current) => {
         const updated = new Set(current)
         if (previousSlug && previousSlug !== response.card.slug) updated.delete(previousSlug)
@@ -739,19 +890,46 @@ export function AdminPage() {
 
       {authorized === true && (
         <nav aria-label="Accesos rápidos de administración" className="mb-6 flex flex-wrap gap-2">
-          <a
+          <button
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-panel px-3 text-xs font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-[#181d2c]"
+            onClick={() => jumpToSection('importSearch', 'admin-import')}
+            type="button"
+          >
+            <Search aria-hidden="true" className="h-4 w-4 text-violet-200" />
+            Importar cartas
+          </button>
+          <button
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-panel px-3 text-xs font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-[#181d2c]"
+            onClick={() => jumpToSection('existingCards', 'admin-existing-cards')}
+            type="button"
+          >
+            <Layers3 aria-hidden="true" className="h-4 w-4 text-sky-200" />
+            Cartas existentes ({cards.length})
+          </button>
+          <button
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-panel px-3 text-xs font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-[#181d2c]"
+            onClick={() => jumpToSection('banners', 'admin-banners')}
+            type="button"
+          >
+            <Sparkles aria-hidden="true" className="h-4 w-4 text-violet-200" />
+            Banners
+          </button>
+          <button
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-panel px-3 text-xs font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-[#181d2c]"
+            onClick={() => jumpToSection('quests', 'admin-quests')}
+            type="button"
+          >
+            <ListChecks aria-hidden="true" className="h-4 w-4 text-amber-200" />
+            Misiones diarias
+          </button>
+          <button
             className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-emerald-200 px-3 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000]"
-            href="#admin-advent-calendar"
+            onClick={() => jumpToSection('advent', 'admin-advent-calendar')}
+            type="button"
           >
             <CalendarDays aria-hidden="true" className="h-4 w-4" />
             Configurar Adviento
-          </a>
-          <a
-            className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-panel px-3 text-xs font-black uppercase text-white shadow-[0_3px_0_#000]"
-            href="#admin-banners"
-          >
-            Banners
-          </a>
+          </button>
         </nav>
       )}
 
@@ -761,17 +939,14 @@ export function AdminPage() {
         </p>
       )}
 
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
-        <section className="min-w-0 border-2 border-black bg-panel p-5 shadow-[0_5px_0_#000] sm:p-6">
-          <div className="mb-5 flex items-center gap-3">
-            <span className="grid h-10 w-10 place-items-center border-2 border-black bg-[#202538] text-violet-200">
-              <Search aria-hidden="true" className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="font-display text-xl font-black uppercase">Buscar e importar</h2>
-              <p className="mt-1 text-xs text-muted">AniList, MyAnimeList oficial, TVMaze o Fandom en español.</p>
-            </div>
-          </div>
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]" id="admin-import">
+        <CollapsibleAdminSection
+          icon={<Search aria-hidden="true" className="h-5 w-5" />}
+          onToggle={() => toggleSection('importSearch')}
+          open={openSections.importSearch}
+          subtitle="AniList, MyAnimeList oficial, TVMaze o Fandom en español."
+          title="Buscar e importar"
+        >
 
           <form className="grid gap-3 sm:grid-cols-[1fr_auto]" onSubmit={(event) => void searchCatalog(event)}>
             <label className="sr-only" htmlFor="catalog-query">Serie o personaje</label>
@@ -1057,31 +1232,30 @@ export function AdminPage() {
               </button>
             </section>
           )}
-        </section>
+        </CollapsibleAdminSection>
 
-        <section className="min-w-0 border-2 border-black bg-panel p-5 shadow-[0_5px_0_#000] sm:p-6">
-          <div className="mb-5 flex items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center border-2 border-black bg-[#202538] text-emerald-200">
-                <Plus aria-hidden="true" className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="font-display text-xl font-black uppercase">Cola de importación</h2>
-                <p className="mt-1 text-xs text-muted">{queue.length} carta(s) en el lote</p>
-              </div>
-            </div>
-            {queue.length > 0 && (
+        <CollapsibleAdminSection
+          accentClass="text-emerald-200"
+          badge={`${queue.length} en lote`}
+          icon={<Plus aria-hidden="true" className="h-5 w-5" />}
+          onToggle={() => toggleSection('importQueue')}
+          open={openSections.importQueue}
+          subtitle="Prepara lotes o crea cartas manuales individuales."
+          title="Cola de importación"
+        >
+          {queue.length > 0 && (
+            <div className="mb-4 flex justify-end">
               <button
-                aria-label="Vaciar cola"
-                className="grid h-9 w-9 shrink-0 place-items-center border-2 border-black text-muted hover:bg-rose-300 hover:text-ink"
+                className="inline-flex min-h-9 items-center gap-1.5 border-2 border-black bg-[#0b0d13] px-3 text-[10px] font-black uppercase text-rose-200 hover:bg-rose-300 hover:text-ink"
                 disabled={isSavingBatch}
                 onClick={() => setQueue([])}
                 type="button"
               >
-                <X aria-hidden="true" className="h-4 w-4" />
+                <X aria-hidden="true" className="h-3.5 w-3.5" />
+                Vaciar cola ({queue.length})
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {queue.length > 0 && (
             <>
@@ -1103,7 +1277,29 @@ export function AdminPage() {
                     ))}
                   </select>
                 </label>
-                <label className="flex cursor-pointer items-center gap-2 self-end border-2 border-black bg-panel px-3 py-3 text-[10px] font-black uppercase tracking-wider text-white">
+                <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+                  Franquicia existente para el lote
+                  <select
+                    className="mt-2 min-h-10 w-full border-2 border-black bg-panel px-2 text-xs font-bold normal-case text-white"
+                    disabled={isSavingBatch}
+                    onChange={(event) => {
+                      const nextSeries = event.target.value
+                      setGlobalSeries(nextSeries)
+                      if (nextSeries) {
+                        setQueue((current) => current.map((item) => ({ ...item, series_name: nextSeries })))
+                      }
+                    }}
+                    value={globalSeries}
+                  >
+                    <option value="">Conservar serie individual</option>
+                    {catalogSeriesOptions.map((item) => (
+                      <option key={`batch-series-${item.series}`} value={item.series}>
+                        {item.series} ({item.count})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 border-2 border-black bg-panel px-3 py-3 text-[10px] font-black uppercase tracking-wider text-white sm:col-span-2">
                   <input
                     className="h-4 w-4 accent-rose-300"
                     checked={queue.length > 0 && queue.every((item) => item.is_untradeable)}
@@ -1117,6 +1313,11 @@ export function AdminPage() {
                   Marcar todos como intransferibles
                 </label>
               </div>
+              <datalist id="queue-series-list">
+                {catalogSeriesOptions.map((item) => (
+                  <option key={`q-dl-${item.series}`} value={item.series} />
+                ))}
+              </datalist>
 
               <div className="grid max-h-[34rem] gap-3 overflow-y-auto overflow-x-hidden pr-1">
                 {queue.map((item) => (
@@ -1146,11 +1347,12 @@ export function AdminPage() {
                       </button>
                     </div>
                     <label className="text-[9px] font-black uppercase tracking-wider text-muted">
-                      Serie
+                      Serie / Franquicia
                       <input
                         className="mt-1 min-h-9 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-2 text-xs font-medium normal-case text-white outline-none focus:border-violet-300"
-                        maxLength={120}
                         disabled={isSavingBatch}
+                        list="queue-series-list"
+                        maxLength={120}
                         onChange={(event) => updateQueueItem(item.key, { series_name: event.target.value })}
                         value={item.series_name}
                       />
@@ -1218,6 +1420,7 @@ export function AdminPage() {
               Crea una carta personalizada sin añadirla al lote.
             </p>
             <CardEditorForm
+              existingSeries={catalogSeriesOptions.map((item) => item.series)}
               form={form}
               idPrefix="manual-card"
               isSaving={isSaving}
@@ -1227,68 +1430,268 @@ export function AdminPage() {
               submitLabel="Crear carta"
             />
           </details>
-        </section>
+        </CollapsibleAdminSection>
       </div>
 
-      <section className="mt-10">
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <p className="text-[10px] font-black uppercase tracking-[0.22em] text-muted">Administración de catálogo</p>
-            <h2 className="mt-1 font-display text-2xl font-black uppercase">Cartas existentes</h2>
-          </div>
-          <span className="text-xs font-bold text-muted">{cards.length} / 100 mostradas</span>
-        </div>
-        {isLoadingCards ? (
-          <div className="flex items-center gap-2 py-10 text-sm text-muted">
-            <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
-            Cargando catálogo...
-          </div>
-        ) : cards.length === 0 ? (
-          <p className="border-2 border-black bg-panel p-5 text-sm text-muted">
-            Todavía no hay cartas en el catálogo.
-          </p>
-        ) : (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-            {cards.map((card) => (
-              <div className="flex min-w-0 flex-col items-center gap-3" key={card.id}>
-                <TradingCard card={card} compact />
+      <div className="mt-6 grid gap-6">
+        <CollapsibleAdminSection
+          accentClass="text-sky-200"
+          badge={`${filteredCatalogCards.length} / ${cards.length}`}
+          eyebrow="Administración de catálogo"
+          icon={<Layers3 aria-hidden="true" className="h-5 w-5" />}
+          id="admin-existing-cards"
+          onToggle={() => toggleSection('existingCards')}
+          open={openSections.existingCards}
+          subtitle="Filtra por personaje, franquicia o rareza y haz clic en cualquier carta para editarla."
+          title="Cartas existentes"
+        >
+          <div className="mb-5 grid gap-3 rounded-2xl border-2 border-black bg-[#0b0d13] p-3.5 sm:p-4">
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="relative min-w-0">
+                <span className="sr-only">Buscar personaje o slug</span>
+                <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+                <input
+                  className="min-h-10 w-full rounded-xl border-2 border-black bg-panel pl-9 pr-3 text-xs font-medium text-white outline-none placeholder:text-muted focus:border-violet-300"
+                  onChange={(event) => {
+                    setCatalogQuery(event.target.value)
+                    setVisibleCatalogCount(60)
+                  }}
+                  placeholder="Buscar personaje o slug..."
+                  value={catalogQuery}
+                />
+              </label>
+              <label className="relative min-w-0">
+                <span className="sr-only">Buscar franquicia</span>
+                <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+                <input
+                  className="min-h-10 w-full rounded-xl border-2 border-black bg-panel pl-9 pr-3 text-xs font-medium text-white outline-none placeholder:text-muted focus:border-violet-300"
+                  onChange={(event) => {
+                    setCatalogSeriesQuery(event.target.value)
+                    setVisibleCatalogCount(60)
+                  }}
+                  placeholder="Buscar franquicia o serie..."
+                  value={catalogSeriesQuery}
+                />
+              </label>
+              <select
+                aria-label="Filtrar por franquicia"
+                className="min-h-10 w-full rounded-xl border-2 border-black bg-panel px-3 text-xs font-bold text-white outline-none focus:border-violet-300"
+                onChange={(event) => {
+                  setCatalogSeriesFilter(event.target.value)
+                  setVisibleCatalogCount(60)
+                }}
+                value={catalogSeriesFilter}
+              >
+                <option value="all">Todas las franquicias ({catalogSeriesOptions.length})</option>
+                {catalogSeriesOptions.map((item) => (
+                  <option key={item.series} value={item.series}>
+                    {item.series} ({item.count})
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  aria-label="Filtrar por transferibilidad"
+                  className="min-h-10 w-full rounded-xl border-2 border-black bg-panel px-2.5 text-xs font-bold text-white outline-none focus:border-violet-300"
+                  onChange={(event) => setCatalogTransferFilter(event.target.value as typeof catalogTransferFilter)}
+                  value={catalogTransferFilter}
+                >
+                  <option value="all">Transferible: Todas</option>
+                  <option value="tradeable">Transferibles</option>
+                  <option value="untradeable">Intransferibles</option>
+                </select>
+                <select
+                  aria-label="Filtrar por estado"
+                  className="min-h-10 w-full rounded-xl border-2 border-black bg-panel px-2.5 text-xs font-bold text-white outline-none focus:border-violet-300"
+                  onChange={(event) => setCatalogActiveFilter(event.target.value as typeof catalogActiveFilter)}
+                  value={catalogActiveFilter}
+                >
+                  <option value="all">Estado: Todas</option>
+                  <option value="active">Activas</option>
+                  <option value="inactive">Inactivas</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
-                  className={`inline-flex min-h-10 w-full max-w-[190px] items-center justify-center gap-2 border-2 border-black px-2 text-[10px] font-black uppercase tracking-wide shadow-[0_3px_0_#000] ${
-                    card.is_untradeable
-                      ? 'bg-rose-300 text-ink'
-                      : 'bg-panel text-muted hover:text-white'
+                  className={`min-h-8 rounded-lg border-2 border-black px-2.5 text-[10px] font-black uppercase ${
+                    catalogRarities.size === 0 ? 'bg-violet-300 text-ink' : 'bg-panel text-muted hover:text-white'
                   }`}
-                  onClick={() => void toggleUntradeable(card)}
+                  onClick={() => setCatalogRarities(new Set())}
                   type="button"
                 >
-                  <LockKeyhole aria-hidden="true" className="h-3.5 w-3.5" />
-                  {card.is_untradeable ? 'Quitar bloqueo' : 'Marcar intransferible'}
+                  Todas
                 </button>
-                <div className="grid w-full max-w-[190px] grid-cols-2 gap-2">
+                {rarityOptions.map((option) => {
+                  const active = catalogRarities.has(option.value)
+                  return (
+                    <button
+                      aria-pressed={active}
+                      className={`min-h-8 rounded-lg border-2 border-black px-2.5 text-[10px] font-black uppercase transition ${
+                        active
+                          ? option.pillClass
+                          : 'bg-panel text-muted hover:text-white'
+                      }`}
+                      key={option.value}
+                      onClick={() => toggleCatalogRarity(option.value)}
+                      type="button"
+                    >
+                      {option.short} · {option.label}
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Ordenar catálogo"
+                  className="min-h-9 rounded-lg border-2 border-black bg-panel px-2.5 text-xs font-bold text-white outline-none focus:border-violet-300"
+                  onChange={(event) => setCatalogSort(event.target.value as typeof catalogSort)}
+                  value={catalogSort}
+                >
+                  <option value="newest">Más recientes</option>
+                  <option value="oldest">Más antiguas</option>
+                  <option value="name">Nombre A→Z</option>
+                  <option value="series">Franquicia A→Z</option>
+                  <option value="rarity">Rareza</option>
+                </select>
+                <button
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border-2 border-black bg-panel px-3 text-[10px] font-black uppercase text-white hover:bg-[#1e2436]"
+                  disabled={isLoadingCards}
+                  onClick={() => void loadCards()}
+                  type="button"
+                >
+                  <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${isLoadingCards ? 'animate-spin' : ''}`} />
+                  Actualizar
+                </button>
+                {(catalogQuery || catalogSeriesQuery || catalogSeriesFilter !== 'all' || catalogRarities.size > 0 || catalogTransferFilter !== 'all' || catalogActiveFilter !== 'all') && (
                   <button
-                    className="inline-flex min-h-9 items-center justify-center gap-1 border-2 border-black bg-panel text-[10px] font-bold text-muted hover:text-white"
-                    onClick={() => editCard(card)}
+                    className="min-h-9 rounded-lg border-2 border-black bg-rose-950/60 px-3 text-[10px] font-black uppercase text-rose-100 hover:bg-rose-300 hover:text-ink"
+                    onClick={clearCatalogFilters}
                     type="button"
                   >
-                    <Pencil aria-hidden="true" className="h-3 w-3" />
-                    Editar
+                    Limpiar filtros
+                  </button>
+                )}
+              </div>
+            </div>
+            <p className="text-[10px] font-bold text-muted">
+              Mostrando {Math.min(visibleCatalogCount, filteredCatalogCards.length)} de {filteredCatalogCards.length} coincidencia(s) ({cards.length} cartas totales en catálogo). Haz clic en una carta o en Editar para modificar su foto, rareza o datos.
+            </p>
+          </div>
+
+          {isLoadingCards ? (
+            <div className="flex items-center gap-2 py-10 text-sm text-muted">
+              <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
+              Cargando catálogo...
+            </div>
+          ) : cards.length === 0 ? (
+            <p className="border-2 border-black bg-[#0b0d13] p-5 text-sm text-muted">
+              Todavía no hay cartas en el catálogo.
+            </p>
+          ) : filteredCatalogCards.length === 0 ? (
+            <p className="border-2 border-black bg-[#0b0d13] p-5 text-sm text-muted">
+              No hay cartas que coincidan con esos filtros.
+            </p>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {filteredCatalogCards.slice(0, visibleCatalogCount).map((card) => (
+                  <div className="flex min-w-0 flex-col items-center gap-2.5" key={card.id}>
+                    <button
+                      aria-label={`Editar ${card.name}`}
+                      className="group relative w-full max-w-[190px] cursor-pointer rounded-2xl text-left transition hover:-translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
+                      onClick={() => editCard(card)}
+                      title="Clic para editar carta"
+                      type="button"
+                    >
+                      <TradingCard card={card} compact />
+                      {!card.is_active && (
+                        <span className="absolute bottom-14 right-2 rounded-md border border-black bg-amber-300 px-1.5 py-0.5 text-[8px] font-black uppercase text-ink">
+                          Inactiva
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      className={`inline-flex min-h-9 w-full max-w-[190px] items-center justify-center gap-2 border-2 border-black px-2 text-[10px] font-black uppercase tracking-wide shadow-[0_3px_0_#000] ${
+                        card.is_untradeable
+                          ? 'bg-rose-300 text-ink'
+                          : 'bg-[#0b0d13] text-muted hover:text-white'
+                      }`}
+                      onClick={() => void toggleUntradeable(card)}
+                      type="button"
+                    >
+                      <LockKeyhole aria-hidden="true" className="h-3.5 w-3.5" />
+                      {card.is_untradeable ? 'Quitar bloqueo' : 'Marcar intransferible'}
+                    </button>
+                    <div className="grid w-full max-w-[190px] grid-cols-2 gap-2">
+                      <button
+                        className="inline-flex min-h-9 items-center justify-center gap-1 border-2 border-black bg-[#0b0d13] text-[10px] font-bold text-muted hover:text-white"
+                        onClick={() => editCard(card)}
+                        type="button"
+                      >
+                        <Pencil aria-hidden="true" className="h-3 w-3" />
+                        Editar
+                      </button>
+                      <button
+                        className="inline-flex min-h-9 items-center justify-center gap-1 border-2 border-black bg-[#0b0d13] text-[10px] font-bold text-rose-200 hover:bg-rose-300 hover:text-ink"
+                        onClick={() => void deleteCard(card)}
+                        type="button"
+                      >
+                        <Trash2 aria-hidden="true" className="h-3 w-3" />
+                        Eliminar
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {filteredCatalogCards.length > visibleCatalogCount && (
+                <div className="mt-6 flex flex-wrap justify-center gap-3">
+                  <button
+                    className="min-h-10 border-2 border-black bg-violet-300 px-5 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000]"
+                    onClick={() => setVisibleCatalogCount((count) => count + 60)}
+                    type="button"
+                  >
+                    Mostrar 60 más ({filteredCatalogCards.length - visibleCatalogCount} restantes)
                   </button>
                   <button
-                    className="inline-flex min-h-9 items-center justify-center gap-1 border-2 border-black bg-panel text-[10px] font-bold text-rose-200 hover:bg-rose-300 hover:text-ink"
-                    onClick={() => void deleteCard(card)}
+                    className="min-h-10 border-2 border-black bg-[#0b0d13] px-4 text-xs font-black uppercase text-white shadow-[0_3px_0_#000]"
+                    onClick={() => setVisibleCatalogCount(filteredCatalogCards.length)}
                     type="button"
                   >
-                    <Trash2 aria-hidden="true" className="h-3 w-3" />
-                    Eliminar
+                    Mostrar todas
                   </button>
                 </div>
-              </div>
-            ))}
-          </div>
+              )}
+            </>
+          )}
+        </CollapsibleAdminSection>
+
+        {authorized === true && (
+          <AdminBannersPanel
+            cards={cards}
+            onToggle={() => toggleSection('banners')}
+            open={openSections.banners}
+            token={token}
+          />
         )}
-      </section>
-      {authorized === true && <AdminBannersPanel cards={cards} token={token} />}
-      {authorized === true && <AdminAdventCalendarPanel token={token} />}
+        {authorized === true && (
+          <AdminQuestsPanel
+            onToggle={() => toggleSection('quests')}
+            open={openSections.quests}
+            token={token}
+          />
+        )}
+        {authorized === true && (
+          <AdminAdventCalendarPanel
+            onToggle={() => toggleSection('advent')}
+            open={openSections.advent}
+            token={token}
+          />
+        )}
+      </div>
 
       {editingCardId && (
         <div
@@ -1324,6 +1727,7 @@ export function AdminPage() {
               </button>
             </div>
             <CardEditorForm
+              existingSeries={catalogSeriesOptions.map((item) => item.series)}
               form={form}
               idPrefix="edit-card"
               isSaving={isSaving}

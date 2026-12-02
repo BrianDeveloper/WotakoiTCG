@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArrowDown, LoaderCircle, Sparkles, Ticket } from 'lucide-react'
+import { CardRevealOverlay } from './CardRevealOverlay'
 import { useAuth } from '../../auth/useAuth'
 import { TradingCard, type TradingCardData } from '../../components/cards/TradingCard'
 import { useToast } from '../../components/toast/useToast'
@@ -75,6 +76,9 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
   const [poolOpen, setPoolOpen] = useState(false)
   const [poolLoading, setPoolLoading] = useState(false)
   const [pulling, setPulling] = useState<1 | 10 | null>(null)
+  const [reveal, setReveal] = useState<
+    null | { count: 1 | 10; pulls: BannerPull[]; onClose: () => void }
+  >(null)
 
   const togglePool = async () => {
     if (poolOpen) {
@@ -103,6 +107,7 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
   const pull = async (count: 1 | 10) => {
     if (!session?.access_token) return
     setPulling(count)
+    let pulls: BannerPull[] = []
     try {
       const result = await apiRequest<{ pulls: BannerPull[]; pull: BannerPull | null }>(
         `/api/banners/${encodeURIComponent(banner.slug)}/pull`,
@@ -112,7 +117,7 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
           body: JSON.stringify({ count }),
         },
       )
-      const pulls = result.pulls ?? []
+      pulls = result.pulls ?? []
       if (pulls.length === 1) {
         const card = pulls[0]
         showToast(`¡Obtuviste ${card.card_name} · ${rarityLabels[card.card_rarity] ?? card.card_rarity}!`)
@@ -132,6 +137,9 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
       showToast(error instanceof Error ? error.message : 'No se pudo completar la tirada.')
     } finally {
       setPulling(null)
+      if (pulls.length > 0) {
+        setReveal({ count, pulls, onClose: () => setReveal(null) })
+      }
     }
   }
 
@@ -143,6 +151,7 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
     pulling === null
 
   return (
+    <>
     <article className="relative isolate overflow-hidden rounded-2xl border-2 border-black bg-[#171b29] shadow-[0_6px_0_#000]">
       {banner.background_url && (
         <img
@@ -262,5 +271,18 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
         </div>
       )}
     </article>
+    {reveal && (
+      <CardRevealOverlay
+        canRepeat={canPull(reveal.count)}
+        count={reveal.count}
+        onClose={reveal.onClose}
+        onRepeat={() => {
+          setReveal(null)
+          void pull(reveal.count)
+        }}
+        pulls={reveal.pulls}
+      />
+    )}
+    </>
   )
 }

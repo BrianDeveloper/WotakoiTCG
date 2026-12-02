@@ -70,11 +70,13 @@ export function SocialPanel({
   userId,
   ownCards,
   onInventoryChanged,
+  embedded = false,
 }: {
   token: string
   userId: string
   ownCards: OwnCard[]
   onInventoryChanged: () => void
+  embedded?: boolean
 }) {
   const showToast = useToast()
   const [data, setData] = useState<SocialData>({ friendships: [], offers: [], gifts: [] })
@@ -265,7 +267,10 @@ export function SocialPanel({
   const actionableOffers = data.offers.filter((offer) => offer.status === 'pending')
 
   return (
-    <section id="profile-friends" className="mt-8 scroll-mt-24 border-t-2 border-black pt-8">
+    <section
+      id="profile-friends"
+      className={embedded ? 'scroll-mt-24' : 'mt-8 scroll-mt-24 border-t-2 border-black pt-8'}
+    >
       <div className="mb-5">
         <p className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-violet-200">
           <Users aria-hidden="true" className="h-4 w-4" />
