@@ -37,12 +37,31 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
   ).toISOString()
 
-  const [dropStatus, ensuredQuests] = await Promise.all([
+  let [dropStatus, ensuredQuests] = await Promise.all([
     supabaseAdmin.rpc('refresh_ticket_regeneration', { p_user_id: userId }),
     supabaseAdmin.rpc('ensure_user_daily_quests', { p_user_id: userId }),
   ])
-  if (dropStatus.error || ensuredQuests.error) {
-    console.error('Unable to prepare home dashboard state.', dropStatus.error ?? ensuredQuests.error)
+
+  if (ensuredQuests.error) {
+    console.warn('Unable to initialize daily quest progress; continuing with saved progress.', ensuredQuests.error)
+  }
+
+  if (dropStatus.error?.message === 'Ticket regeneration state does not exist.') {
+    const { error: seedError } = await supabaseAdmin
+      .from('ticket_regeneration_state')
+      .upsert({ user_id: userId }, { onConflict: 'user_id', ignoreDuplicates: true })
+
+    if (seedError) {
+      console.error('Unable to initialize ticket regeneration state.', seedError)
+      response.status(500).json({ error: 'Unable to load home dashboard state.' })
+      return
+    }
+
+    dropStatus = await supabaseAdmin.rpc('refresh_ticket_regeneration', { p_user_id: userId })
+  }
+
+  if (dropStatus.error) {
+    console.error('Unable to refresh ticket regeneration state.', dropStatus.error)
     response.status(500).json({ error: 'Unable to load home dashboard state.' })
     return
   }
@@ -99,20 +118,22 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
       .eq('quest_day', today),
   ])
 
-  const queryErrors = [
-    wallet.error,
-    dailyGift.error,
-    banners.error,
-    rates.error,
-    featured.error,
-    poolMemberships.error,
-    cards.error,
-    activeCardCount.error,
-    quests.error,
-    progress.error,
-  ].filter(Boolean)
+  const queryErrors = Object.fromEntries(
+    Object.entries({
+      wallet: wallet.error,
+      dailyGift: dailyGift.error,
+      banners: banners.error,
+      bannerRates: rates.error,
+      featuredCards: featured.error,
+      poolMemberships: poolMemberships.error,
+      cards: cards.error,
+      activeCardCount: activeCardCount.error,
+      quests: quests.error,
+      questProgress: progress.error,
+    }).filter(([, error]) => error),
+  )
 
-  if (queryErrors.length > 0) {
+  if (Object.keys(queryErrors).length > 0) {
     console.error('Unable to build home dashboard data.', queryErrors)
     response.status(500).json({ error: 'Unable to load the home dashboard.' })
     return
