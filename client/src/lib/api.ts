@@ -1,4 +1,5 @@
 const apiBaseUrl = import.meta.env.VITE_API_URL?.replace(/\/+$/, '') ?? ''
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() ?? ''
 
 export async function apiRequest<T>(
   path: string,
@@ -9,6 +10,7 @@ export async function apiRequest<T>(
     ...options,
     headers: {
       accept: 'application/json',
+      ...(supabaseAnonKey ? { apikey: supabaseAnonKey } : {}),
       ...(options.body ? { 'content-type': 'application/json' } : {}),
       ...options.headers,
       authorization: `Bearer ${token}`,
@@ -30,6 +32,7 @@ export async function apiBlobRequest(
   const response = await fetch(`${apiBaseUrl}${path}`, {
     ...options,
     headers: {
+      ...(supabaseAnonKey ? { apikey: supabaseAnonKey } : {}),
       ...options.headers,
       authorization: `Bearer ${token}`,
     },

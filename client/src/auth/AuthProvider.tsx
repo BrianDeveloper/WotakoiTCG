@@ -106,7 +106,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
           options: {
             redirectTo: isNative
               ? 'com.wotakoitcg.app://auth/callback'
-              : window.location.origin,
+              : new URL(import.meta.env.BASE_URL, window.location.origin).toString(),
             skipBrowserRedirect: isNative,
           },
         })
