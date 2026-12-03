@@ -118,17 +118,7 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
         },
       )
       pulls = result.pulls ?? []
-      if (pulls.length === 1) {
-        const card = pulls[0]
-        showToast(`¡Obtuviste ${card.card_name} · ${rarityLabels[card.card_rarity] ?? card.card_rarity}!`)
-      } else if (pulls.length > 1) {
-        const best = pulls.reduce((current, card) => {
-          const currentIndex = Object.keys(rarityLabels).indexOf(current.card_rarity)
-          const cardIndex = Object.keys(rarityLabels).indexOf(card.card_rarity)
-          return cardIndex > currentIndex ? card : current
-        })
-        showToast(`¡Obtuviste ${pulls.length} cartas! Mejor: ${best.card_name} · ${rarityLabels[best.card_rarity] ?? best.card_rarity}.`)
-      } else {
+      if (pulls.length === 0) {
         showToast('La tirada no devolvió cartas.')
       }
       await refresh()

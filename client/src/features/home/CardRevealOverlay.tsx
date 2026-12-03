@@ -73,7 +73,7 @@ export function CardRevealOverlay({
       role="dialog"
       aria-modal="true"
       aria-label={count === 1 ? 'Resultado de tirada x1' : 'Resultado de tirada x10'}
-      className="fixed inset-0 z-[90] flex flex-col overflow-y-auto bg-[#0B0D13]/85 p-4 backdrop-blur-md sm:p-8"
+      className="fixed inset-0 z-[90] flex h-full w-full flex-col items-center overflow-x-hidden overflow-y-auto bg-[#0B0D13]/85 px-4 py-6 pb-8 backdrop-blur-md sm:px-8 sm:py-8 sm:pb-10"
     >
       <button
         aria-label="Cerrar"
@@ -85,11 +85,11 @@ export function CardRevealOverlay({
       </button>
 
       <div
-        className={`m-auto flex w-full flex-col py-6 ${
+        className={`mx-auto my-auto flex w-full flex-col text-center ${
           isSingle ? 'max-w-[540px]' : 'max-w-[920px]'
         }`}
       >
-        <header className="mb-5 text-left sm:mb-6">
+        <header className="mx-auto mb-5 w-full text-left sm:mb-6">
           <h2 className="font-display text-2xl font-black uppercase tracking-tight text-white sm:text-3xl">
             {count === 1 ? 'Tirada x1' : 'Tirada x10'}
           </h2>
@@ -102,8 +102,8 @@ export function CardRevealOverlay({
           aria-live="polite"
           className={
             isSingle
-              ? 'flex justify-center py-2 sm:py-4'
-              : 'grid grid-cols-2 gap-3 sm:grid-cols-5 sm:gap-3.5 md:gap-5'
+              ? 'mx-auto flex w-full justify-center py-2 sm:py-4'
+              : 'mx-auto grid w-full grid-cols-2 gap-3 sm:grid-cols-5 sm:gap-3.5 md:gap-5'
           }
         >
           {pulls.map((card, i) => {
@@ -186,7 +186,7 @@ export function CardRevealOverlay({
           })}
         </div>
 
-        <div className="mt-7 flex flex-wrap items-center justify-center gap-3 sm:mt-8">
+        <div className="mx-auto mt-7 flex w-full flex-wrap items-center justify-center gap-3 sm:mt-8">
           {!allRevealed ? (
             <>
               <button
