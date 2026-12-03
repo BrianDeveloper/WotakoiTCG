@@ -176,6 +176,11 @@ const permanentBannerInputSchema = z.object({
   rates: bannerRatesSchema,
 })
 
+const adminGrantCardsSchema = z.object({
+  card_ids: z.array(z.string().uuid()).min(1).max(50),
+  quantity: z.number().int().min(1).max(10).default(1),
+})
+
 export const adminRouter = Router()
 
 adminRouter.use(requireAdmin)
@@ -685,4 +690,133 @@ adminRouter.patch('/banners/:id', async (request, response) => {
     return
   }
   await saveLimitedBanner(bannerId.data, request, response)
+})
+
+adminRouter.get('/users', async (_request, response) => {
+  const profiles: Array<{
+    id: string
+    handle: string
+    display_name: string
+    avatar_url: string | null
+    created_at: string
+  }> = []
+
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabaseAdmin
+      .from('profiles')
+      .select('id, handle, display_name, avatar_url, created_at')
+      .order('created_at', { ascending: false })
+      .range(offset, offset + 999)
+
+    if (error) {
+      console.error('Unable to load registered users.', error)
+      response.status(500).json({ error: 'No se pudieron cargar los usuarios.' })
+      return
+    }
+
+    profiles.push(...(data ?? []))
+    if ((data ?? []).length < 1000) break
+  }
+
+  const [rolesResult, walletsResult] = await Promise.all([
+    supabaseAdmin.from('user_roles').select('user_id, role'),
+    supabaseAdmin.from('wallets').select('user_id, tickets, coins'),
+  ])
+
+  if (rolesResult.error || walletsResult.error) {
+    console.error('Unable to load user metadata.', rolesResult.error ?? walletsResult.error)
+    response.status(500).json({ error: 'No se pudieron cargar los datos de usuarios.' })
+    return
+  }
+
+  const cardCounts = new Map<string, number>()
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabaseAdmin
+      .from('user_cards')
+      .select('user_id')
+      .range(offset, offset + 999)
+
+    if (error) {
+      console.error('Unable to load user card counts.', error)
+      break
+    }
+
+    for (const row of data ?? []) {
+      const uid = String(row.user_id)
+      cardCounts.set(uid, (cardCounts.get(uid) ?? 0) + 1)
+    }
+    if ((data ?? []).length < 1000) break
+  }
+
+  const rolesByUser = new Map(
+    (rolesResult.data ?? []).map((row) => [String(row.user_id), String(row.role)]),
+  )
+  const walletsByUser = new Map(
+    (walletsResult.data ?? []).map((row) => [
+      String(row.user_id),
+      { tickets: Number(row.tickets ?? 0), coins: Number(row.coins ?? 0) },
+    ]),
+  )
+
+  response.json({
+    users: profiles.map((profile) => {
+      const wallet = walletsByUser.get(profile.id) ?? { tickets: 0, coins: 0 }
+      return {
+        ...profile,
+        role: rolesByUser.get(profile.id) ?? 'user',
+        cards_count: cardCounts.get(profile.id) ?? 0,
+        tickets: wallet.tickets,
+        coins: wallet.coins,
+      }
+    }),
+  })
+})
+
+adminRouter.post('/users/:userId/cards', async (request, response) => {
+  const userId = z.string().uuid().safeParse(request.params.userId)
+  const parsed = adminGrantCardsSchema.safeParse(request.body)
+  if (!userId.success || !parsed.success) {
+    response.status(400).json({ error: 'Datos inválidos para asignar cartas.' })
+    return
+  }
+
+  const uniqueCardIds = [...new Set(parsed.data.card_ids)]
+  const [profileCheck, cardsCheck] = await Promise.all([
+    supabaseAdmin.from('profiles').select('id').eq('id', userId.data).maybeSingle(),
+    supabaseAdmin.from('cards').select('id').in('id', uniqueCardIds),
+  ])
+
+  if (profileCheck.error || cardsCheck.error) {
+    console.error('Unable to validate card grant.', profileCheck.error ?? cardsCheck.error)
+    response.status(500).json({ error: 'No se pudo validar el usuario o las cartas.' })
+    return
+  }
+  if (!profileCheck.data) {
+    response.status(404).json({ error: 'Usuario no encontrado.' })
+    return
+  }
+  if ((cardsCheck.data ?? []).length !== uniqueCardIds.length) {
+    response.status(400).json({ error: 'Una o más cartas seleccionadas no existen.' })
+    return
+  }
+
+  const rows: Array<{ user_id: string; card_id: string; acquired_via: 'admin_grant' }> = []
+  for (const cardId of uniqueCardIds) {
+    for (let copy = 0; copy < parsed.data.quantity; copy += 1) {
+      rows.push({
+        user_id: userId.data,
+        card_id: cardId,
+        acquired_via: 'admin_grant',
+      })
+    }
+  }
+
+  const { error: insertError } = await supabaseAdmin.from('user_cards').insert(rows)
+  if (insertError) {
+    console.error('Unable to grant cards to user.', insertError)
+    response.status(500).json({ error: 'No se pudieron asignar las cartas.' })
+    return
+  }
+
+  response.status(201).json({ grantedCount: rows.length, userId: userId.data })
 })

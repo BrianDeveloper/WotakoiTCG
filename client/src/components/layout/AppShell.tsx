@@ -45,7 +45,7 @@ function NavigationLinks({
       aria-label={mobile ? 'Navegación móvil' : 'Navegación principal'}
       className={
         mobile
-          ? `grid ${isAdmin ? 'grid-cols-7' : 'grid-cols-6'}`
+          ? `grid ${isAdmin ? 'grid-cols-8' : 'grid-cols-7'}`
           : 'flex flex-col items-center gap-2'
       }
     >

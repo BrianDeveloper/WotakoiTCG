@@ -14,6 +14,7 @@ import { PreferencesProvider } from './features/profile/PreferencesProvider'
 import { ProfilePage } from './features/profile/ProfilePage'
 import { PreferencesPage } from './features/profile/PreferencesPage'
 import { AdventCalendarPage } from './features/advent/AdventCalendarPage'
+import { SocialPage } from './features/social/SocialPage'
 
 function AppRoutes() {
   const { session, loading } = useAuth()
@@ -64,6 +65,18 @@ function AppRoutes() {
           session ? (
             <AppShell>
               <MinigamesPage />
+            </AppShell>
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+      <Route
+        path="/social"
+        element={
+          session ? (
+            <AppShell>
+              <SocialPage />
             </AppShell>
           ) : (
             <Navigate to="/login" replace />

@@ -7,6 +7,7 @@ import { apiRequest } from '../../lib/api'
 import { AdminBannersPanel } from './AdminBannersPanel'
 import { AdminAdventCalendarPanel } from './AdminAdventCalendarPanel'
 import { AdminQuestsPanel } from './AdminQuestsPanel'
+import { AdminUsersPanel } from './AdminUsersPanel'
 import { CollapsibleAdminSection } from './CollapsibleAdminSection'
 
 type AdminCard = TradingCardData & {
@@ -342,6 +343,7 @@ export function AdminPage() {
     banners: false,
     quests: false,
     advent: false,
+    users: false,
   })
 
   // Existing catalog filters (Lumina-inspired)
@@ -929,6 +931,14 @@ export function AdminPage() {
           >
             <CalendarDays aria-hidden="true" className="h-4 w-4" />
             Configurar Adviento
+          </button>
+          <button
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-panel px-3 text-xs font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-[#181d2c]"
+            onClick={() => jumpToSection('users', 'admin-users')}
+            type="button"
+          >
+            <Users aria-hidden="true" className="h-4 w-4 text-emerald-200" />
+            Usuarios
           </button>
         </nav>
       )}
@@ -1688,6 +1698,14 @@ export function AdminPage() {
           <AdminAdventCalendarPanel
             onToggle={() => toggleSection('advent')}
             open={openSections.advent}
+            token={token}
+          />
+        )}
+        {authorized === true && (
+          <AdminUsersPanel
+            cards={cards}
+            onToggle={() => toggleSection('users')}
+            open={openSections.users}
             token={token}
           />
         )}

@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
-import { useLocation } from 'react-router-dom'
 import { CalendarDays, ImagePlus, Link2, LoaderCircle, Pencil, Save, Upload, UserRound, X } from 'lucide-react'
 import { useAuth } from '../../auth/useAuth'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
-import { SocialPanel } from './SocialPanel'
 
 type ProfileData = {
   id: string
@@ -73,7 +71,6 @@ const rarityOptions: Array<{ value: CardRarity; label: string }> = [
 
 export function ProfilePage() {
   const { session } = useAuth()
-  const location = useLocation()
   const showToast = useToast()
   const token = session?.access_token ?? ''
   const [data, setData] = useState<ProfileResponse | null>(null)
@@ -94,7 +91,6 @@ export function ProfilePage() {
   const [savingImage, setSavingImage] = useState(false)
   const [error, setError] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const requestedSection = new URLSearchParams(location.search).get('section')
 
   const closeImageEditor = useCallback(() => {
     if (savingImage) return
@@ -126,14 +122,6 @@ export function ProfilePage() {
   useEffect(() => {
     void Promise.resolve().then(loadProfile)
   }, [loadProfile])
-
-  useEffect(() => {
-    if (!data || requestedSection !== 'friends') return
-    const frame = window.requestAnimationFrame(() => {
-      document.getElementById('profile-friends')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [data, requestedSection])
 
   useEffect(() => {
     if (!imageEditorOpen) return
@@ -650,15 +638,6 @@ export function ProfilePage() {
             </form>
           </section>
         </div>
-      )}
-
-      {session?.user.id && (
-        <SocialPanel
-          onInventoryChanged={() => void loadProfile()}
-          ownCards={data.selectableCards}
-          token={token}
-          userId={session.user.id}
-        />
       )}
     </div>
   )
