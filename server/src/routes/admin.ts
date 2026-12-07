@@ -105,6 +105,50 @@ const adventCalendarConfigSchema = z.object({
   }
 })
 
+const pityConfigSchema = z
+  .object({
+    pity_enabled: z.boolean().default(true),
+    sr_pity_threshold: z.number().int().min(1).max(500).default(10),
+    sr_soft_pity_enabled: z.boolean().default(true),
+    sr_soft_start: z.number().int().min(1).max(500).default(9),
+    sr_soft_step: z.number().min(0).max(1).default(0.15),
+    ssr_pity_threshold: z.number().int().min(1).max(1000).default(90),
+    ssr_soft_pity_enabled: z.boolean().default(true),
+    ssr_soft_start: z.number().int().min(1).max(1000).default(74),
+    ssr_soft_step: z.number().min(0).max(1).default(0.02),
+    ur_pity_threshold: z.number().int().min(1).max(2000).default(180),
+    ur_soft_pity_enabled: z.boolean().default(true),
+    ur_soft_start: z.number().int().min(1).max(2000).default(150),
+    ur_soft_step: z.number().min(0).max(1).default(0.01),
+    soft_pity_enabled: z.boolean().optional(),
+    reset_ssr_on_ur: z.boolean().default(true),
+    reset_lower_pities_on_higher_drop: z.boolean().default(true),
+    pity_scope: z.enum(['per_banner', 'shared']).default('per_banner'),
+  })
+  .superRefine((value, context) => {
+    if (value.sr_soft_pity_enabled && value.sr_soft_start > value.sr_pity_threshold) {
+      context.addIssue({
+        code: 'custom',
+        message: 'El inicio de soft pity SR no puede superar el umbral duro de SR.',
+        path: ['sr_soft_start'],
+      })
+    }
+    if (value.ssr_soft_pity_enabled && value.ssr_soft_start > value.ssr_pity_threshold) {
+      context.addIssue({
+        code: 'custom',
+        message: 'El inicio de soft pity SSR no puede superar el umbral duro de SSR.',
+        path: ['ssr_soft_start'],
+      })
+    }
+    if (value.ur_soft_pity_enabled && value.ur_soft_start > value.ur_pity_threshold) {
+      context.addIssue({
+        code: 'custom',
+        message: 'El inicio de soft pity UR no puede superar el umbral duro de UR.',
+        path: ['ur_soft_start'],
+      })
+    }
+  })
+
 const bannerInputSchema = z
   .object({
     slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
@@ -120,6 +164,7 @@ const bannerInputSchema = z
     rates: bannerRatesSchema,
     featured_card_ids: z.array(z.string().uuid()).max(200),
     pool_card_ids: z.array(z.string().uuid()).max(2000),
+    pity: pityConfigSchema.optional(),
   })
   .superRefine((value, context) => {
     if (
@@ -174,6 +219,7 @@ const permanentBannerInputSchema = z.object({
   cost_tickets: z.number().int().min(1).max(100),
   daily_pull_limit: z.number().int().min(1).max(10),
   rates: bannerRatesSchema,
+  pity: pityConfigSchema.optional(),
 })
 
 const adminGrantCardsSchema = z.object({
@@ -186,6 +232,7 @@ const economySettingsSchema = z.object({
   drop_interval_minutes: z.number().int().min(1).max(1440),
   drop_max_pending: z.number().int().min(1).max(100),
   daily_gift_tickets: z.number().int().min(1).max(1000),
+  pull_history_retention_days: z.number().int().min(1).max(365).default(30),
 })
 
 const minigameConfigPatchSchema = z
@@ -542,7 +589,7 @@ adminRouter.get('/banners', async (_request, response) => {
   const { data, error } = await supabaseAdmin
     .from('banners')
     .select(
-      'id, slug, name, description, background_url, pool_mode, is_active, starts_at, ends_at, cost_tickets, daily_pull_limit, banner_rates(rarity, rate), banner_pool_cards(card_id), banner_featured_cards(card_id, display_order)',
+      'id, slug, name, description, background_url, pool_mode, is_active, starts_at, ends_at, cost_tickets, daily_pull_limit, pity_enabled, sr_pity_threshold, sr_soft_pity_enabled, sr_soft_start, sr_soft_step, ssr_pity_threshold, ssr_soft_pity_enabled, soft_pity_enabled, ssr_soft_start, ssr_soft_step, ur_pity_threshold, ur_soft_pity_enabled, ur_soft_start, ur_soft_step, reset_ssr_on_ur, reset_lower_pities_on_higher_drop, pity_scope, banner_rates(rarity, rate), banner_pool_cards(card_id), banner_featured_cards(card_id, display_order)',
     )
     .eq('kind', 'limited')
     .order('created_at', { ascending: false })
@@ -559,7 +606,7 @@ adminRouter.get('/banners/permanent', async (_request, response) => {
   const { data, error } = await supabaseAdmin
     .from('banners')
     .select(
-      'id, slug, name, description, background_url, is_active, cost_tickets, daily_pull_limit, banner_rates(rarity, rate)',
+      'id, slug, name, description, background_url, is_active, cost_tickets, daily_pull_limit, pity_enabled, sr_pity_threshold, sr_soft_pity_enabled, sr_soft_start, sr_soft_step, ssr_pity_threshold, ssr_soft_pity_enabled, soft_pity_enabled, ssr_soft_start, ssr_soft_step, ur_pity_threshold, ur_soft_pity_enabled, ur_soft_start, ur_soft_step, reset_ssr_on_ur, reset_lower_pities_on_higher_drop, pity_scope, banner_rates(rarity, rate)',
     )
     .eq('kind', 'permanent')
     .maybeSingle()
@@ -591,6 +638,7 @@ adminRouter.put('/banners/permanent', async (request, response) => {
     p_cost_tickets: parsed.data.cost_tickets,
     p_daily_pull_limit: parsed.data.daily_pull_limit,
     p_rates: parsed.data.rates,
+    p_pity: parsed.data.pity ?? {},
   })
   if (error) {
     if (error.code === 'P0001') {
@@ -679,6 +727,7 @@ async function saveLimitedBanner(
     p_rates: banner.rates,
     p_featured_card_ids: banner.featured_card_ids,
     p_pool_card_ids: banner.pool_card_ids,
+    p_pity: banner.pity ?? {},
   })
 
   if (error) {
@@ -846,7 +895,7 @@ adminRouter.post('/users/:userId/cards', async (request, response) => {
 adminRouter.get('/economy', async (_request, response) => {
   const { data, error } = await supabaseAdmin
     .from('economy_settings')
-    .select('drop_daily_limit, drop_interval_minutes, drop_max_pending, daily_gift_tickets, updated_at')
+    .select('drop_daily_limit, drop_interval_minutes, drop_max_pending, daily_gift_tickets, pull_history_retention_days, updated_at')
     .eq('id', 1)
     .maybeSingle()
 
@@ -862,6 +911,7 @@ adminRouter.get('/economy', async (_request, response) => {
       drop_interval_minutes: 5,
       drop_max_pending: 3,
       daily_gift_tickets: 10,
+      pull_history_retention_days: 30,
       updated_at: new Date().toISOString(),
     },
   })
@@ -877,7 +927,7 @@ adminRouter.put('/economy', async (request, response) => {
   const { data, error } = await supabaseAdmin
     .from('economy_settings')
     .upsert({ id: 1, ...parsed.data, updated_at: new Date().toISOString() }, { onConflict: 'id' })
-    .select('drop_daily_limit, drop_interval_minutes, drop_max_pending, daily_gift_tickets, updated_at')
+    .select('drop_daily_limit, drop_interval_minutes, drop_max_pending, daily_gift_tickets, pull_history_retention_days, updated_at')
     .single()
 
   if (error) {

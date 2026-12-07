@@ -1,6 +1,29 @@
 import { createContext } from 'react'
 import type { TradingCardData } from '../../components/cards/TradingCard'
 
+export type BannerPityState = {
+  pityEnabled: boolean
+  srCounter: number
+  srThreshold: number
+  srSoftPityEnabled: boolean
+  srSoftStart: number
+  srSoftStep: number
+  ssrCounter: number
+  ssrThreshold: number
+  ssrSoftPityEnabled: boolean
+  ssrSoftStart: number
+  ssrSoftStep: number
+  urCounter: number
+  urThreshold: number
+  urSoftPityEnabled: boolean
+  urSoftStart: number
+  urSoftStep: number
+  softPityEnabled: boolean
+  resetSsrOnUr: boolean
+  resetLowerPitiesOnHigherDrop: boolean
+  pityScope: 'per_banner' | 'shared'
+}
+
 export type HomeBanner = {
   id: string
   slug: string
@@ -15,6 +38,7 @@ export type HomeBanner = {
   rates: Array<{ rarity: string; rate: number }>
   featuredCards: TradingCardData[]
   poolCardCount: number
+  pity?: BannerPityState
 }
 
 export type HomeQuest = {

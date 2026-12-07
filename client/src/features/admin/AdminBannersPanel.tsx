@@ -13,7 +13,46 @@ type BannerCardOption = {
   is_active: boolean
 }
 
-type BannerRecord = {
+type BannerPityRecord = {
+  pity_enabled?: boolean
+  sr_pity_threshold?: number
+  sr_soft_pity_enabled?: boolean
+  sr_soft_start?: number
+  sr_soft_step?: number | string
+  ssr_pity_threshold?: number
+  ssr_soft_pity_enabled?: boolean
+  soft_pity_enabled?: boolean
+  ssr_soft_start?: number
+  ssr_soft_step?: number | string
+  ur_pity_threshold?: number
+  ur_soft_pity_enabled?: boolean
+  ur_soft_start?: number
+  ur_soft_step?: number | string
+  reset_ssr_on_ur?: boolean
+  reset_lower_pities_on_higher_drop?: boolean
+  pity_scope?: 'per_banner' | 'shared'
+}
+
+type PityConfigForm = {
+  pityEnabled: boolean
+  srPityThreshold: string
+  srSoftPityEnabled: boolean
+  srSoftStart: string
+  srSoftStepPercent: string
+  ssrPityThreshold: string
+  ssrSoftPityEnabled: boolean
+  ssrSoftStart: string
+  ssrSoftStepPercent: string
+  urPityThreshold: string
+  urSoftPityEnabled: boolean
+  urSoftStart: string
+  urSoftStepPercent: string
+  resetSsrOnUr: boolean
+  resetLowerPitiesOnHigherDrop: boolean
+  pityScope: 'per_banner' | 'shared'
+}
+
+type BannerRecord = BannerPityRecord & {
   id: string
   slug: string
   name: string
@@ -42,11 +81,12 @@ type BannerForm = {
   cost_tickets: string
   daily_pull_limit: string
   rates: Record<CardRarity, string>
+  pity: PityConfigForm
   featured_card_ids: string[]
   pool_card_ids: string[]
 }
 
-type PermanentBannerRecord = {
+type PermanentBannerRecord = BannerPityRecord & {
   id: string
   slug: string
   name: string
@@ -66,6 +106,7 @@ type PermanentBannerForm = {
   cost_tickets: string
   daily_pull_limit: string
   rates: Record<CardRarity, string>
+  pity: PityConfigForm
 }
 
 const rarityOptions: Array<{ value: CardRarity; label: string; short: string; pillClass: string }> = [
@@ -96,6 +137,115 @@ const ratePresets: Array<{ label: string; values: Record<CardRarity, string> }> 
   },
 ]
 
+function defaultPityForm(): PityConfigForm {
+  return {
+    pityEnabled: true,
+    srPityThreshold: '10',
+    srSoftPityEnabled: true,
+    srSoftStart: '9',
+    srSoftStepPercent: '15',
+    ssrPityThreshold: '90',
+    ssrSoftPityEnabled: true,
+    ssrSoftStart: '74',
+    ssrSoftStepPercent: '2',
+    urPityThreshold: '180',
+    urSoftPityEnabled: true,
+    urSoftStart: '150',
+    urSoftStepPercent: '1',
+    resetSsrOnUr: true,
+    resetLowerPitiesOnHigherDrop: true,
+    pityScope: 'per_banner',
+  }
+}
+
+function recordToPityForm(record?: BannerPityRecord | null): PityConfigForm {
+  return {
+    pityEnabled: record?.pity_enabled ?? true,
+    srPityThreshold: String(record?.sr_pity_threshold ?? 10),
+    srSoftPityEnabled: record?.sr_soft_pity_enabled ?? true,
+    srSoftStart: String(record?.sr_soft_start ?? 9),
+    srSoftStepPercent: dbRateToPercentString(record?.sr_soft_step ?? 0.15),
+    ssrPityThreshold: String(record?.ssr_pity_threshold ?? 90),
+    ssrSoftPityEnabled: record?.ssr_soft_pity_enabled ?? record?.soft_pity_enabled ?? true,
+    ssrSoftStart: String(record?.ssr_soft_start ?? 74),
+    ssrSoftStepPercent: dbRateToPercentString(record?.ssr_soft_step ?? 0.02),
+    urPityThreshold: String(record?.ur_pity_threshold ?? 180),
+    urSoftPityEnabled: record?.ur_soft_pity_enabled ?? record?.soft_pity_enabled ?? true,
+    urSoftStart: String(record?.ur_soft_start ?? 150),
+    urSoftStepPercent: dbRateToPercentString(record?.ur_soft_step ?? 0.01),
+    resetSsrOnUr: record?.reset_ssr_on_ur ?? true,
+    resetLowerPitiesOnHigherDrop: record?.reset_lower_pities_on_higher_drop ?? true,
+    pityScope: record?.pity_scope === 'shared' ? 'shared' : 'per_banner',
+  }
+}
+
+function validateAndSerializePity(pity: PityConfigForm): {
+  error: string | null
+  payload: Record<string, unknown>
+} {
+  const srThreshold = Math.round(Number(pity.srPityThreshold) || 0)
+  const ssrThreshold = Math.round(Number(pity.ssrPityThreshold) || 0)
+  const urThreshold = Math.round(Number(pity.urPityThreshold) || 0)
+  const srSoftStart = Math.round(Number(pity.srSoftStart) || 0)
+  const ssrSoftStart = Math.round(Number(pity.ssrSoftStart) || 0)
+  const urSoftStart = Math.round(Number(pity.urSoftStart) || 0)
+  const srSoftStep = percentToDbRate(pity.srSoftStepPercent)
+  const ssrSoftStep = percentToDbRate(pity.ssrSoftStepPercent)
+  const urSoftStep = percentToDbRate(pity.urSoftStepPercent)
+
+  if (srThreshold < 1 || srThreshold > 500) {
+    return { error: 'El umbral duro de SR debe estar entre 1 y 500.', payload: {} }
+  }
+  if (ssrThreshold < 1 || ssrThreshold > 1000) {
+    return { error: 'El umbral duro de SSR debe estar entre 1 y 1000.', payload: {} }
+  }
+  if (urThreshold < 1 || urThreshold > 2000) {
+    return { error: 'El umbral duro de UR debe estar entre 1 y 2000.', payload: {} }
+  }
+  if (pity.srSoftPityEnabled && (srSoftStart < 1 || srSoftStart > srThreshold)) {
+    return {
+      error: 'El inicio de soft pity SR debe estar entre 1 y el umbral duro SR.',
+      payload: {},
+    }
+  }
+  if (pity.ssrSoftPityEnabled && (ssrSoftStart < 1 || ssrSoftStart > ssrThreshold)) {
+    return {
+      error: 'El inicio de soft pity SSR debe estar entre 1 y el umbral duro SSR.',
+      payload: {},
+    }
+  }
+  if (pity.urSoftPityEnabled && (urSoftStart < 1 || urSoftStart > urThreshold)) {
+    return {
+      error: 'El inicio de soft pity UR debe estar entre 1 y el umbral duro UR.',
+      payload: {},
+    }
+  }
+
+  return {
+    error: null,
+    payload: {
+      pity_enabled: pity.pityEnabled,
+      sr_pity_threshold: srThreshold,
+      sr_soft_pity_enabled: pity.srSoftPityEnabled,
+      sr_soft_start: srSoftStart,
+      sr_soft_step: srSoftStep,
+      ssr_pity_threshold: ssrThreshold,
+      ssr_soft_pity_enabled: pity.ssrSoftPityEnabled,
+      ssr_soft_start: ssrSoftStart,
+      ssr_soft_step: ssrSoftStep,
+      ur_pity_threshold: urThreshold,
+      ur_soft_pity_enabled: pity.urSoftPityEnabled,
+      ur_soft_start: urSoftStart,
+      ur_soft_step: urSoftStep,
+      soft_pity_enabled:
+        pity.srSoftPityEnabled || pity.ssrSoftPityEnabled || pity.urSoftPityEnabled,
+      reset_ssr_on_ur: pity.resetSsrOnUr,
+      reset_lower_pities_on_higher_drop: pity.resetLowerPitiesOnHigherDrop,
+      pity_scope: pity.pityScope,
+    },
+  }
+}
+
 function emptyBannerForm(): BannerForm {
   return {
     slug: '',
@@ -109,6 +259,7 @@ function emptyBannerForm(): BannerForm {
     cost_tickets: '1',
     daily_pull_limit: '10',
     rates: { ...defaultPercentRates },
+    pity: defaultPityForm(),
     featured_card_ids: [],
     pool_card_ids: [],
   }
@@ -132,6 +283,7 @@ function emptyPermanentForm(): PermanentBannerForm {
     cost_tickets: '1',
     daily_pull_limit: '10',
     rates: { ...defaultPercentRates },
+    pity: defaultPityForm(),
   }
 }
 
@@ -188,7 +340,299 @@ function permanentToForm(banner: PermanentBannerRecord): PermanentBannerForm {
     cost_tickets: String(banner.cost_tickets),
     daily_pull_limit: String(banner.daily_pull_limit),
     rates,
+    pity: recordToPityForm(banner),
   }
+}
+
+function BannerPityEditor({
+  pity,
+  disabled,
+  onChange,
+}: {
+  pity: PityConfigForm
+  disabled?: boolean
+  onChange: (next: PityConfigForm) => void
+}) {
+  const srThreshold = Number(pity.srPityThreshold) || 0
+  const ssrThreshold = Number(pity.ssrPityThreshold) || 0
+  const urThreshold = Number(pity.urPityThreshold) || 0
+  const srSoftStart = Number(pity.srSoftStart) || 0
+  const ssrSoftStart = Number(pity.ssrSoftStart) || 0
+  const urSoftStart = Number(pity.urSoftStart) || 0
+  const srCoherenceWarning =
+    pity.srSoftPityEnabled && (srSoftStart < 1 || srSoftStart > srThreshold)
+  const ssrCoherenceWarning =
+    pity.ssrSoftPityEnabled && (ssrSoftStart < 1 || ssrSoftStart > ssrThreshold)
+  const urCoherenceWarning =
+    pity.urSoftPityEnabled && (urSoftStart < 1 || urSoftStart > urThreshold)
+
+  return (
+    <div className="border-2 border-black bg-[#0e1119] p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-[11px] font-black uppercase tracking-wider text-violet-200">
+            Sistema de Pity de 3 niveles (SR, SSR y UR)
+          </p>
+          <p className="mt-0.5 text-[10px] text-muted">
+            Prioridad secuencial UR → SSR → SR. Configura garantía dura, soft pity progresivo y reglas de reinicio.
+          </p>
+        </div>
+        <label className="inline-flex cursor-pointer items-center gap-2 border border-black bg-panel px-2.5 py-1.5 text-xs font-bold text-white">
+          <input
+            checked={pity.pityEnabled}
+            className="h-4 w-4 accent-violet-300"
+            disabled={disabled}
+            onChange={(event) => onChange({ ...pity, pityEnabled: event.target.checked })}
+            type="checkbox"
+          />
+          Pity activado
+        </label>
+      </div>
+
+      {pity.pityEnabled && (
+        <div className="mt-3 grid gap-3">
+          <div className="grid gap-3 lg:grid-cols-3">
+            {/* SR */}
+            <div className="grid gap-2.5 rounded-lg border border-black bg-[#0b0d13] p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-black uppercase text-[#c4b5fd]">Nivel SR</span>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10px] font-bold text-white">
+                  <input
+                    checked={pity.srSoftPityEnabled}
+                    className="h-3.5 w-3.5 accent-violet-300"
+                    disabled={disabled}
+                    onChange={(event) =>
+                      onChange({ ...pity, srSoftPityEnabled: event.target.checked })
+                    }
+                    type="checkbox"
+                  />
+                  Soft pity
+                </label>
+              </div>
+              <label className="text-[10px] font-bold text-muted">
+                Umbral duro (tiradas)
+                <input
+                  className="mt-1 min-h-9 w-full border-2 border-black bg-panel px-2.5 text-xs font-black text-white outline-none focus:border-violet-300"
+                  disabled={disabled}
+                  max={500}
+                  min={1}
+                  onChange={(event) => onChange({ ...pity, srPityThreshold: event.target.value })}
+                  type="number"
+                  value={pity.srPityThreshold}
+                />
+              </label>
+              {pity.srSoftPityEnabled && (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[10px] font-bold text-muted">
+                    Inicio soft
+                    <input
+                      className="mt-1 min-h-9 w-full border-2 border-black bg-panel px-2 text-xs font-black text-white outline-none focus:border-violet-300"
+                      disabled={disabled}
+                      max={500}
+                      min={1}
+                      onChange={(event) => onChange({ ...pity, srSoftStart: event.target.value })}
+                      type="number"
+                      value={pity.srSoftStart}
+                    />
+                  </label>
+                  <label className="text-[10px] font-bold text-muted">
+                    +% / tirada
+                    <input
+                      className="mt-1 min-h-9 w-full border-2 border-black bg-panel px-2 text-xs font-black text-white outline-none focus:border-violet-300"
+                      disabled={disabled}
+                      max={100}
+                      min={0}
+                      onChange={(event) =>
+                        onChange({ ...pity, srSoftStepPercent: event.target.value })
+                      }
+                      step="0.1"
+                      type="number"
+                      value={pity.srSoftStepPercent}
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {/* SSR */}
+            <div className="grid gap-2.5 rounded-lg border border-black bg-[#0b0d13] p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-black uppercase text-amber-200">Nivel SSR</span>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10px] font-bold text-white">
+                  <input
+                    checked={pity.ssrSoftPityEnabled}
+                    className="h-3.5 w-3.5 accent-amber-300"
+                    disabled={disabled}
+                    onChange={(event) =>
+                      onChange({ ...pity, ssrSoftPityEnabled: event.target.checked })
+                    }
+                    type="checkbox"
+                  />
+                  Soft pity
+                </label>
+              </div>
+              <label className="text-[10px] font-bold text-muted">
+                Umbral duro (tiradas)
+                <input
+                  className="mt-1 min-h-9 w-full border-2 border-black bg-panel px-2.5 text-xs font-black text-white outline-none focus:border-amber-300"
+                  disabled={disabled}
+                  max={1000}
+                  min={1}
+                  onChange={(event) => onChange({ ...pity, ssrPityThreshold: event.target.value })}
+                  type="number"
+                  value={pity.ssrPityThreshold}
+                />
+              </label>
+              {pity.ssrSoftPityEnabled && (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[10px] font-bold text-muted">
+                    Inicio soft
+                    <input
+                      className="mt-1 min-h-9 w-full border-2 border-black bg-panel px-2 text-xs font-black text-white outline-none focus:border-amber-300"
+                      disabled={disabled}
+                      max={1000}
+                      min={1}
+                      onChange={(event) => onChange({ ...pity, ssrSoftStart: event.target.value })}
+                      type="number"
+                      value={pity.ssrSoftStart}
+                    />
+                  </label>
+                  <label className="text-[10px] font-bold text-muted">
+                    +% / tirada
+                    <input
+                      className="mt-1 min-h-9 w-full border-2 border-black bg-panel px-2 text-xs font-black text-white outline-none focus:border-amber-300"
+                      disabled={disabled}
+                      max={100}
+                      min={0}
+                      onChange={(event) =>
+                        onChange({ ...pity, ssrSoftStepPercent: event.target.value })
+                      }
+                      step="0.1"
+                      type="number"
+                      value={pity.ssrSoftStepPercent}
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {/* UR */}
+            <div className="grid gap-2.5 rounded-lg border border-black bg-[#0b0d13] p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-black uppercase text-rose-200">Nivel UR</span>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10px] font-bold text-white">
+                  <input
+                    checked={pity.urSoftPityEnabled}
+                    className="h-3.5 w-3.5 accent-rose-300"
+                    disabled={disabled}
+                    onChange={(event) =>
+                      onChange({ ...pity, urSoftPityEnabled: event.target.checked })
+                    }
+                    type="checkbox"
+                  />
+                  Soft pity
+                </label>
+              </div>
+              <label className="text-[10px] font-bold text-muted">
+                Umbral duro (tiradas)
+                <input
+                  className="mt-1 min-h-9 w-full border-2 border-black bg-panel px-2.5 text-xs font-black text-white outline-none focus:border-rose-300"
+                  disabled={disabled}
+                  max={2000}
+                  min={1}
+                  onChange={(event) => onChange({ ...pity, urPityThreshold: event.target.value })}
+                  type="number"
+                  value={pity.urPityThreshold}
+                />
+              </label>
+              {pity.urSoftPityEnabled && (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[10px] font-bold text-muted">
+                    Inicio soft
+                    <input
+                      className="mt-1 min-h-9 w-full border-2 border-black bg-panel px-2 text-xs font-black text-white outline-none focus:border-rose-300"
+                      disabled={disabled}
+                      max={2000}
+                      min={1}
+                      onChange={(event) => onChange({ ...pity, urSoftStart: event.target.value })}
+                      type="number"
+                      value={pity.urSoftStart}
+                    />
+                  </label>
+                  <label className="text-[10px] font-bold text-muted">
+                    +% / tirada
+                    <input
+                      className="mt-1 min-h-9 w-full border-2 border-black bg-panel px-2 text-xs font-black text-white outline-none focus:border-rose-300"
+                      disabled={disabled}
+                      max={100}
+                      min={0}
+                      onChange={(event) =>
+                        onChange({ ...pity, urSoftStepPercent: event.target.value })
+                      }
+                      step="0.1"
+                      type="number"
+                      value={pity.urSoftStepPercent}
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <div className="flex flex-wrap gap-2.5">
+              <label className="inline-flex cursor-pointer items-center gap-2 border border-black bg-panel px-3 py-2 text-[11px] font-bold text-white">
+                <input
+                  checked={pity.resetLowerPitiesOnHigherDrop}
+                  className="h-4 w-4 accent-violet-300"
+                  disabled={disabled}
+                  onChange={(event) =>
+                    onChange({ ...pity, resetLowerPitiesOnHigherDrop: event.target.checked })
+                  }
+                  type="checkbox"
+                />
+                SSR/UR reinicia pities inferiores
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-2 border border-black bg-panel px-3 py-2 text-[11px] font-bold text-white">
+                <input
+                  checked={pity.resetSsrOnUr}
+                  className="h-4 w-4 accent-violet-300"
+                  disabled={disabled}
+                  onChange={(event) => onChange({ ...pity, resetSsrOnUr: event.target.checked })}
+                  type="checkbox"
+                />
+                Obtener UR reinicia SSR
+              </label>
+            </div>
+            <label className="flex items-center gap-2 border border-black bg-panel px-3 py-1.5 text-[10px] font-black uppercase text-muted">
+              Alcance
+              <select
+                className="bg-transparent text-xs font-bold text-white outline-none"
+                disabled={disabled}
+                onChange={(event) =>
+                  onChange({ ...pity, pityScope: event.target.value as 'per_banner' | 'shared' })
+                }
+                value={pity.pityScope}
+              >
+                <option className="bg-panel" value="per_banner">Por banner</option>
+                <option className="bg-panel" value="shared">Compartido</option>
+              </select>
+            </label>
+          </div>
+
+          {(srCoherenceWarning || ssrCoherenceWarning || urCoherenceWarning) && (
+            <p className="border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-[11px] font-bold text-rose-100">
+              {srCoherenceWarning
+                ? 'El inicio de soft pity SR debe ser menor o igual al umbral duro SR.'
+                : ssrCoherenceWarning
+                  ? 'El inicio de soft pity SSR debe ser menor o igual al umbral duro SSR.'
+                  : 'El inicio de soft pity UR debe ser menor o igual al umbral duro UR.'}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  )
 }
 
 function BannerRatesEditor({
@@ -749,6 +1193,7 @@ export function AdminBannersPanel({
       cost_tickets: String(banner.cost_tickets),
       daily_pull_limit: String(banner.daily_pull_limit),
       rates,
+      pity: recordToPityForm(banner),
       featured_card_ids: banner.banner_featured_cards
         .sort((left, right) => left.display_order - right.display_order)
         .map((item) => item.card_id),
@@ -760,6 +1205,11 @@ export function AdminBannersPanel({
 
   const saveBanner = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    const pityResult = validateAndSerializePity(form.pity)
+    if (pityResult.error) {
+      setError(pityResult.error)
+      return
+    }
     setSaving(true)
     setError('')
     try {
@@ -774,6 +1224,7 @@ export function AdminBannersPanel({
           rarity: value,
           rate: percentToDbRate(form.rates[value]),
         })),
+        pity: pityResult.payload,
       }
       const path = editingId ? `/api/admin/banners/${editingId}` : '/api/admin/banners'
       await apiRequest<{ bannerId: string }>(path, token, {
@@ -843,6 +1294,11 @@ export function AdminBannersPanel({
 
   const savePermanentBanner = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    const pityResult = validateAndSerializePity(permanentForm.pity)
+    if (pityResult.error) {
+      setError(pityResult.error)
+      return
+    }
     setSavingPermanent(true)
     setError('')
     try {
@@ -855,6 +1311,7 @@ export function AdminBannersPanel({
           rarity: value,
           rate: percentToDbRate(permanentForm.rates[value]),
         })),
+        pity: pityResult.payload,
       }
       await apiRequest<{ saved: boolean }>('/api/admin/banners/permanent', token, {
         method: 'PUT',
@@ -983,6 +1440,11 @@ export function AdminBannersPanel({
                   onChangeRates={(rates) => setPermanentForm((current) => ({ ...current, rates }))}
                   poolCards={activeCards}
                   rates={permanentForm.rates}
+                />
+                <BannerPityEditor
+                  disabled={savingPermanent}
+                  onChange={(pity) => setPermanentForm((current) => ({ ...current, pity }))}
+                  pity={permanentForm.pity}
                 />
                 <button
                   className="inline-flex min-h-11 items-center justify-center gap-2 border-2 border-black bg-violet-300 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000] disabled:opacity-50"
@@ -1196,6 +1658,11 @@ export function AdminBannersPanel({
                 onChangeRates={(rates) => setForm((current) => ({ ...current, rates }))}
                 poolCards={selectedPoolCards}
                 rates={form.rates}
+              />
+              <BannerPityEditor
+                disabled={saving}
+                onChange={(pity) => setForm((current) => ({ ...current, pity }))}
+                pity={form.pity}
               />
 
               <BannerCardSelector

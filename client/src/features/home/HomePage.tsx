@@ -5,6 +5,7 @@ import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
 import { useHomeData } from './useHomeData'
 import { BannerShowcase } from './BannerShowcase'
+import { PullHistoryPanel } from './PullHistoryPanel'
 
 function useCountdown(seconds: number) {
   const [remaining, setRemaining] = useState(seconds)
@@ -322,6 +323,15 @@ export function HomePage() {
               No hay banners limitados activos por ahora. El banner permanente sigue disponible.
             </p>
           )}
+
+          <PullHistoryPanel
+            refreshKey={data.banners
+              .map(
+                (banner) =>
+                  `${banner.id}:${banner.pity?.srCounter ?? 0}:${banner.pity?.ssrCounter ?? 0}:${banner.pity?.urCounter ?? 0}`,
+              )
+              .join('|')}
+          />
         </section>
 
         <aside className="grid gap-5">

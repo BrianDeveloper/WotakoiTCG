@@ -454,7 +454,7 @@ returns table (
   event_year integer,
   day_of_month integer,
   tickets_granted integer,
-  coins_granted integer,
+  coins_granted bigint,
   claimed_at timestamptz
 )
 language plpgsql

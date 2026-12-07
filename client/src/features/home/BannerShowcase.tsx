@@ -175,12 +175,60 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-black bg-[#0e1119]/90 px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-3 text-[10px] font-bold text-muted">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[10px] font-bold text-muted">
           <span className="inline-flex items-center gap-1.5">
             <Ticket aria-hidden="true" className="h-3.5 w-3.5 text-amber-200" />
             {banner.cost_tickets} ticket{banner.cost_tickets === 1 ? '' : 's'}
           </span>
-          <span>Sin límite diario</span>
+          {banner.pity?.pityEnabled && (
+            <>
+              <span
+                className={`rounded-md border border-black px-2 py-0.5 tabular-nums ${
+                  (banner.pity.srSoftPityEnabled ?? true) &&
+                  (banner.pity.srCounter ?? 0) + 1 >= (banner.pity.srSoftStart ?? 9)
+                    ? 'bg-[#c4b5fd]/20 text-[#c4b5fd]'
+                    : 'bg-panel text-white/85'
+                }`}
+                title={
+                  banner.pity.pityScope === 'shared'
+                    ? 'Progreso compartido hacia SR garantizado'
+                    : 'Progreso de este banner hacia SR garantizado'
+                }
+              >
+                Pity SR: {banner.pity.srCounter ?? 0}/{banner.pity.srThreshold ?? 10}
+              </span>
+              <span
+                className={`rounded-md border border-black px-2 py-0.5 tabular-nums ${
+                  (banner.pity.ssrSoftPityEnabled ?? banner.pity.softPityEnabled) &&
+                  (banner.pity.ssrCounter ?? 0) + 1 >= (banner.pity.ssrSoftStart ?? 74)
+                    ? 'bg-amber-300/20 text-amber-200'
+                    : 'bg-panel text-white/85'
+                }`}
+                title={
+                  banner.pity.pityScope === 'shared'
+                    ? 'Progreso compartido hacia SSR garantizado'
+                    : 'Progreso de este banner hacia SSR garantizado'
+                }
+              >
+                Pity SSR: {banner.pity.ssrCounter ?? 0}/{banner.pity.ssrThreshold ?? 90}
+              </span>
+              <span
+                className={`rounded-md border border-black px-2 py-0.5 tabular-nums ${
+                  (banner.pity.urSoftPityEnabled ?? banner.pity.softPityEnabled) &&
+                  (banner.pity.urCounter ?? 0) + 1 >= (banner.pity.urSoftStart ?? 150)
+                    ? 'bg-rose-300/20 text-rose-200'
+                    : 'bg-panel text-white/85'
+                }`}
+                title={
+                  banner.pity.pityScope === 'shared'
+                    ? 'Progreso compartido hacia UR garantizado'
+                    : 'Progreso de este banner hacia UR garantizado'
+                }
+              >
+                Pity UR: {banner.pity.urCounter ?? 0}/{banner.pity.urThreshold ?? 180}
+              </span>
+            </>
+          )}
         </div>
         <div className="grid w-full gap-2 sm:w-auto sm:flex sm:items-center">
           <button
@@ -236,6 +284,26 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
                   {rateTotal > 0 ? ((Number(rate.rate) / rateTotal) * 100).toFixed(2) : '0.00'}%
                 </span>
               ))}
+            </div>
+          )}
+          {banner.pity?.pityEnabled && (
+            <div className="mt-3 rounded-xl border border-black bg-[#0b0d13] px-3 py-2.5 text-[11px] text-muted">
+              <p className="font-black uppercase tracking-wider text-violet-200">
+                Reglas de Pity 3 niveles ({banner.pity.pityScope === 'shared' ? 'Compartido' : 'Por banner'})
+              </p>
+              <p className="mt-1 leading-5">
+                SR a las <strong className="text-[#c4b5fd]">{banner.pity.srThreshold ?? 10}</strong> ({banner.pity.srCounter ?? 0}/{banner.pity.srThreshold ?? 10}
+                {(banner.pity.srSoftPityEnabled ?? true) ? `, soft desde ${banner.pity.srSoftStart ?? 9}` : ''}) ·
+                SSR a las <strong className="text-amber-200">{banner.pity.ssrThreshold ?? 90}</strong> ({banner.pity.ssrCounter ?? 0}/{banner.pity.ssrThreshold ?? 90}
+                {(banner.pity.ssrSoftPityEnabled ?? true) ? `, soft desde ${banner.pity.ssrSoftStart ?? 74}` : ''}) ·
+                UR a las <strong className="text-rose-200">{banner.pity.urThreshold ?? 180}</strong> ({banner.pity.urCounter ?? 0}/{banner.pity.urThreshold ?? 180}
+                {(banner.pity.urSoftPityEnabled ?? true) ? `, soft desde ${banner.pity.urSoftStart ?? 150}` : ''}).
+                {(banner.pity.resetLowerPitiesOnHigherDrop ?? true)
+                  ? ' Obtener SSR o UR reinicia los contadores inferiores.'
+                  : banner.pity.resetSsrOnUr
+                    ? ' Obtener UR reinicia también el contador SSR.'
+                    : ' Cada rareza conserva su propio progreso.'}
+              </p>
             </div>
           )}
           {pool?.cards && (

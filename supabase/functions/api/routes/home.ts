@@ -101,6 +101,7 @@ homeRouter.get('/home', requireUser, async (c) => {
     rates,
     featured,
     poolMemberships,
+    pityRows,
     cards,
     activeCardCount,
     quests,
@@ -126,7 +127,7 @@ homeRouter.get('/home', requireUser, async (c) => {
       .maybeSingle(),
     supabaseAdmin
       .from('banners')
-      .select('id, slug, name, kind, description, background_url, pool_mode, cost_tickets, starts_at, ends_at')
+      .select('id, slug, name, kind, description, background_url, pool_mode, cost_tickets, starts_at, ends_at, pity_enabled, sr_pity_threshold, sr_soft_pity_enabled, sr_soft_start, sr_soft_step, ssr_pity_threshold, ssr_soft_pity_enabled, soft_pity_enabled, ssr_soft_start, ssr_soft_step, ur_pity_threshold, ur_soft_pity_enabled, ur_soft_start, ur_soft_step, reset_ssr_on_ur, reset_lower_pities_on_higher_drop, pity_scope')
       .eq('is_active', true)
       .or(`starts_at.is.null,starts_at.lte.${now.toISOString()}`)
       .or(`ends_at.is.null,ends_at.gt.${now.toISOString()}`)
@@ -137,6 +138,10 @@ homeRouter.get('/home', requireUser, async (c) => {
       .select('banner_id, display_order, card:cards(id, name, series_name, rarity, image_url, is_untradeable, is_active)')
       .order('display_order'),
     supabaseAdmin.from('banner_pool_cards').select('banner_id, card_id'),
+    supabaseAdmin
+      .from('user_banner_pity')
+      .select('scope_key, sr_counter, ssr_counter, ur_counter')
+      .eq('user_id', userId),
     supabaseAdmin
       .from('cards')
       .select('id, name, series_name, rarity, image_url, is_untradeable, is_active')
@@ -164,6 +169,7 @@ homeRouter.get('/home', requireUser, async (c) => {
       bannerRates: rates.error,
       featuredCards: featured.error,
       poolMemberships: poolMemberships.error,
+      pityRows: pityRows.error,
       cards: cards.error,
       activeCardCount: activeCardCount.error,
       quests: quests.error,
@@ -199,6 +205,9 @@ homeRouter.get('/home', requireUser, async (c) => {
   const featureRows = featured.data ?? []
   const rateRows = rates.data ?? []
   const poolRows = poolMemberships.data ?? []
+  const pityByScope = new Map(
+    (pityRows.data ?? []).map((row) => [String(row.scope_key), row]),
+  )
 
   const bannerResults = (banners.data ?? []).map((banner) => {
     const featuredCards = featureRows.flatMap((entry) => {
@@ -219,6 +228,9 @@ homeRouter.get('/home', requireUser, async (c) => {
               .slice(0, 4)
           : []
 
+    const scopeKey = banner.pity_scope === 'shared' ? 'shared' : banner.id
+    const pityProgress = pityByScope.get(scopeKey)
+
     return {
       ...banner,
       rates: rateRows
@@ -229,6 +241,28 @@ homeRouter.get('/home', requireUser, async (c) => {
         banner.kind === 'permanent' || banner.pool_mode === 'dynamic'
           ? activeCardsTotal
           : poolRows.filter((pool) => pool.banner_id === banner.id).length,
+      pity: {
+        pityEnabled: Boolean(banner.pity_enabled),
+        srCounter: Number(pityProgress?.sr_counter ?? 0),
+        srThreshold: Number(banner.sr_pity_threshold ?? 10),
+        srSoftPityEnabled: Boolean(banner.sr_soft_pity_enabled ?? true),
+        srSoftStart: Number(banner.sr_soft_start ?? 9),
+        srSoftStep: Number(banner.sr_soft_step ?? 0.15),
+        ssrCounter: Number(pityProgress?.ssr_counter ?? 0),
+        ssrThreshold: Number(banner.ssr_pity_threshold ?? 90),
+        ssrSoftPityEnabled: Boolean(banner.ssr_soft_pity_enabled ?? banner.soft_pity_enabled ?? true),
+        ssrSoftStart: Number(banner.ssr_soft_start ?? 74),
+        ssrSoftStep: Number(banner.ssr_soft_step ?? 0.02),
+        urCounter: Number(pityProgress?.ur_counter ?? 0),
+        urThreshold: Number(banner.ur_pity_threshold ?? 180),
+        urSoftPityEnabled: Boolean(banner.ur_soft_pity_enabled ?? banner.soft_pity_enabled ?? true),
+        urSoftStart: Number(banner.ur_soft_start ?? 150),
+        urSoftStep: Number(banner.ur_soft_step ?? 0.01),
+        softPityEnabled: Boolean(banner.soft_pity_enabled),
+        resetSsrOnUr: Boolean(banner.reset_ssr_on_ur),
+        resetLowerPitiesOnHigherDrop: Boolean(banner.reset_lower_pities_on_higher_drop ?? true),
+        pityScope: banner.pity_scope === 'shared' ? 'shared' : 'per_banner',
+      },
     }
   })
 
@@ -369,6 +403,84 @@ homeRouter.post('/banners/:slug/pull', requireUser, async (c) => {
   if (error) {
     return respondWithRpcError(c, 'Banner pull', error)
   }
-  const pulls = data ?? []
-  return c.json({ pulls, pull: pulls[0] ?? null }, 201)
+  const pulls = (data ?? []) as Array<{
+    pull_id: string
+    inventory_id: string
+    card_id: string
+    card_name: string
+    card_rarity: string
+    card_image_url: string | null
+    pity_triggered?: string | null
+    sr_counter?: number
+    ssr_counter?: number
+    ur_counter?: number
+  }>
+  const lastPull = pulls.at(-1)
+  return c.json(
+    {
+      pulls,
+      pull: pulls[0] ?? null,
+      pityState: lastPull
+        ? {
+            srCounter: Number(lastPull.sr_counter ?? 0),
+            ssrCounter: Number(lastPull.ssr_counter ?? 0),
+            urCounter: Number(lastPull.ur_counter ?? 0),
+          }
+        : null,
+    },
+    201,
+  )
+})
+
+homeRouter.get('/pulls/history', requireUser, async (c) => {
+  const userId = c.get('auth').id
+  const nowIso = new Date().toISOString()
+
+  const { error: purgeError } = await supabaseAdmin
+    .from('pull_history')
+    .delete()
+    .eq('user_id', userId)
+    .lte('expires_at', nowIso)
+
+  if (purgeError) {
+    console.warn('Unable to purge expired pull history.', purgeError)
+  }
+
+  const [economyResult, historyResult] = await Promise.all([
+    supabaseAdmin
+      .from('economy_settings')
+      .select('pull_history_retention_days')
+      .eq('id', 1)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('pull_history')
+      .select(
+        'id, banner_id, banner_name, pull_count, tickets_spent, rarity_counts, cards_snapshot, source, created_at, expires_at',
+      )
+      .eq('user_id', userId)
+      .gt('expires_at', nowIso)
+      .order('created_at', { ascending: false })
+      .limit(50),
+  ])
+
+  if (economyResult.error || historyResult.error) {
+    console.error('Unable to load pull history.', economyResult.error ?? historyResult.error)
+    return c.json({ error: 'No se pudo cargar el historial de tiradas.' }, 500)
+  }
+
+  const retentionDays = Number(economyResult.data?.pull_history_retention_days ?? 30)
+  const entries = (historyResult.data ?? []).map((row) => ({
+    id: row.id,
+    bannerId: row.banner_id,
+    bannerName: row.banner_name,
+    pullCount: Number(row.pull_count),
+    ticketsSpent: Number(row.tickets_spent),
+    rarityCounts: (row.rarity_counts ?? {}) as Record<string, number>,
+    cards: Array.isArray(row.cards_snapshot) ? row.cards_snapshot : [],
+    source: row.source ?? 'site',
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  }))
+
+  return c.json({ retentionDays, entries })
 })
