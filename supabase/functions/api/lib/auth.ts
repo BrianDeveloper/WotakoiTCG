@@ -10,6 +10,7 @@ export interface AuthenticatedUser {
 export type AppEnv = {
   Variables: {
     auth: AuthenticatedUser
+    optionalAuth: AuthenticatedUser | null
   }
 }
 
@@ -27,6 +28,34 @@ export async function requireUser(c: Context<AppEnv>, next: Next) {
   }
 
   c.set('auth', {
+    id: data.user.id,
+    email: data.user.email ?? null,
+    token,
+  })
+
+  await next()
+}
+
+export async function optionalAuth(c: Context<AppEnv>, next: Next) {
+  c.set('optionalAuth', null)
+  const header = c.req.header('authorization')
+  if (!header?.startsWith('Bearer ')) {
+    await next()
+    return
+  }
+
+  const token = header.slice('Bearer '.length).trim()
+  if (!token) {
+    await next()
+    return
+  }
+
+  const { data, error } = await supabaseAdmin.auth.getUser(token)
+  if (error || !data.user) {
+    return c.json({ error: 'Invalid or expired session.' }, 401)
+  }
+
+  c.set('optionalAuth', {
     id: data.user.id,
     email: data.user.email ?? null,
     token,

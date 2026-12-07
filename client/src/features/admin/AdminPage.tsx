@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
-import { CalendarDays, Coins, ExternalLink, Gamepad2, Layers3, ListChecks, LoaderCircle, LockKeyhole, Pencil, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Users, X } from 'lucide-react'
+import { Bug, CalendarDays, Coins, ExternalLink, Gamepad2, Layers3, ListChecks, LoaderCircle, LockKeyhole, Pencil, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Users, X } from 'lucide-react'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
 import { useAuth } from '../../auth/useAuth'
 import { useToast } from '../../components/toast/useToast'
@@ -9,6 +9,7 @@ import { AdminAdventCalendarPanel } from './AdminAdventCalendarPanel'
 import { AdminEconomyPanel } from './AdminEconomyPanel'
 import { AdminMinigamesPanel } from './AdminMinigamesPanel'
 import { AdminQuestsPanel } from './AdminQuestsPanel'
+import { AdminReportsPanel } from './AdminReportsPanel'
 import { AdminUsersPanel } from './AdminUsersPanel'
 import { CollapsibleAdminSection } from './CollapsibleAdminSection'
 
@@ -348,6 +349,7 @@ export function AdminPage() {
     quests: false,
     advent: false,
     users: false,
+    reports: false,
   })
 
   // Existing catalog filters (Lumina-inspired)
@@ -959,6 +961,14 @@ export function AdminPage() {
           >
             <Gamepad2 aria-hidden="true" className="h-4 w-4 text-violet-200" />
             Minijuegos
+          </button>
+          <button
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-panel px-3 text-xs font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-[#181d2c]"
+            onClick={() => jumpToSection('reports', 'admin-reports')}
+            type="button"
+          >
+            <Bug aria-hidden="true" className="h-4 w-4 text-rose-200" />
+            Reportes
           </button>
         </nav>
       )}
@@ -1740,6 +1750,13 @@ export function AdminPage() {
           <AdminMinigamesPanel
             onToggle={() => toggleSection('minigames')}
             open={openSections.minigames}
+            token={token}
+          />
+        )}
+        {authorized === true && (
+          <AdminReportsPanel
+            onToggle={() => toggleSection('reports')}
+            open={openSections.reports}
             token={token}
           />
         )}

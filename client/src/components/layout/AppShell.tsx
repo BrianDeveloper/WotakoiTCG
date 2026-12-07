@@ -8,6 +8,7 @@ import { navigationItems } from './navigation'
 import { apiRequest } from '../../lib/api'
 import { useHomeData } from '../../features/home/useHomeData'
 import { usePreferences } from '../../features/profile/usePreferences'
+import { ReportWidget } from '../../features/reports/ReportWidget'
 
 function Brand() {
   return (
@@ -272,6 +273,8 @@ export function AppShell({ children }: PropsWithChildren) {
           mobile
         />
       </div>
+
+      <ReportWidget />
     </div>
   )
 }

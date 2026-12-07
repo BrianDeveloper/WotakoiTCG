@@ -9,6 +9,7 @@ import { homeRouter } from './routes/home.js'
 import { marketRouter } from './routes/market.js'
 import { minigamesRouter } from './routes/minigames.js'
 import { profileRouter } from './routes/profile.js'
+import { adminReportsRouter, reportsRouter } from './routes/reports.js'
 import { socialRouter } from './routes/social.js'
 
 export const app = express()
@@ -20,6 +21,8 @@ app.get('/api/health', (_request, response) => {
   response.json({ status: 'ok' })
 })
 app.use('/api/admin', adminRouter)
+app.use('/api/admin', adminReportsRouter)
+app.use('/api', reportsRouter)
 app.use('/api', adventCalendarRouter)
 app.use('/api', catalogSearchRouter)
 app.use('/api', homeRouter)

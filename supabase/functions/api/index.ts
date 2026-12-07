@@ -9,6 +9,7 @@ import { homeRouter } from './routes/home.ts'
 import { marketRouter } from './routes/market.ts'
 import { minigamesRouter } from './routes/minigames.ts'
 import { profileRouter } from './routes/profile.ts'
+import { adminReportsRouter, reportsRouter } from './routes/reports.ts'
 import { socialRouter } from './routes/social.ts'
 
 const configuredOrigins = (
@@ -48,6 +49,7 @@ app.get('/health', (c) => {
   return c.json({ ok: true, runtime: 'supabase-edge' })
 })
 
+app.route('/', reportsRouter)
 app.route('/', homeRouter)
 app.route('/', collectionRouter)
 app.route('/', marketRouter)
@@ -56,6 +58,7 @@ app.route('/', socialRouter)
 app.route('/', adventCalendarRouter)
 app.route('/', minigamesRouter)
 app.route('/admin', adminRouter)
+app.route('/admin', adminReportsRouter)
 app.route('/admin', catalogSearchRouter)
 
 app.onError((err, c) => {
