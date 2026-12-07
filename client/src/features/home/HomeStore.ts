@@ -34,7 +34,15 @@ export type HomeQuest = {
 
 export type HomeData = {
   wallet: { tickets: number; coins: number; event_tokens: number }
-  drop: { pendingTickets: number; secondsToNext: number }
+  drop: {
+    pendingTickets: number
+    secondsToNext: number
+    maxPending: number
+    intervalMinutes: number
+    dailyClaimed: number
+    dailyLimit: number
+    dailyResetAt: string
+  }
   dailyGift: { tickets: number; secondsRemaining: number; claimedAt: string | null }
   banners: HomeBanner[]
   quests: HomeQuest[]

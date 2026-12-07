@@ -408,6 +408,33 @@ function fandomWikiSlugCandidates(query: string) {
   return [...candidates].filter(Boolean).map((slug) => `${slug}.fandom.com`)
 }
 
+/** Intenta descubrir wikis reales de Fandom usando la API de sugerencias comunitarias. */
+async function fetchFandomSuggestions(query: string): Promise<{host: string; title: string}[]> {
+  const url = new URL('https://community.fandom.com/wikia.php')
+  url.searchParams.set('controller', 'UnifiedSearchSuggestionsController')
+  url.searchParams.set('method', 'getSuggestions')
+  url.searchParams.set('query', query)
+  url.searchParams.set('format', 'json')
+  try {
+    const data = await fetchJson(url.toString())
+    let items: any[] = []
+    if (Array.isArray(data)) {
+      items = data
+    } else if (data && typeof data === 'object' && 'suggestions' in data) {
+      items = (data as any).suggestions
+    }
+    return items
+      .filter((item: any) => item?.title)
+      .map((item: any) => {
+        const host = item.title?.replace(/ /g, '_').toLowerCase()
+        return { host: `${host}.fandom.com`, title: item.title }
+      })
+  } catch (e) {
+    console.warn('Error fetching Fandom suggestions', e)
+    return []
+  }
+}
+
 async function searchFandomArticles(query: string, host: string, lang: 'es' | 'en') {
   const url = new URL(`https://${host}/api.php`)
   url.searchParams.set('action', 'query')
@@ -445,6 +472,23 @@ async function validateFandomWiki(
 }
 
 async function resolveFandomWikis(query: string, wikiInput?: string): Promise<FandomWikiCandidate[]> {
+  // ------------ 1. Intento con la API de sugerencias de Fandom ------------
+  const suggestions = await fetchFandomSuggestions(query)
+  if (suggestions.length > 0) {
+    // Usamos la primera sugerencia que tenga artículos asociados
+    const first = suggestions[0]
+    const articlesEs = await searchFandomArticles(first.host, query, 'es')
+    if (articlesEs.length > 0) {
+      return [await validateFandomWiki(first.host, undefined, query, 'es')]
+    }
+    // Fallback a inglés si el español no tiene artículos
+    const articlesEn = await searchFandomArticles(first.host, query, 'en')
+    if (articlesEn.length > 0) {
+      return [await validateFandomWiki(first.host, undefined, query, 'en')]
+    }
+  }
+
+  // ------------ 2. Fallback a la lógica original --------------------
   if (wikiInput?.trim()) {
     const parsedInput = parseFandomInput(wikiInput)
     return [await validateFandomWiki(parsedInput.host, parsedInput.categoryTitle, query)]

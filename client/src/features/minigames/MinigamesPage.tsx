@@ -22,9 +22,18 @@ type GameCode = 'guess_character' | 'silhouette_express' | 'memory' | 'series_tr
 type GameProgress = {
   code: GameCode
   title: string
+  description?: string
+  rewardType?: 'coins' | 'tickets' | 'both'
   maxCoins: number
+  maxTickets?: number
+  roundsCount?: number
+  timeLimitSeconds?: number
+  attemptsLimit?: number
+  pairsCount?: number
+  isActive?: boolean
   plays: number
   coinsEarned: number
+  ticketsEarned?: number
   completedAt: string | null
   remainingCoins: number
 }
@@ -32,7 +41,9 @@ type GameProgress = {
 type ProgressResponse = {
   games: GameProgress[]
   coinsEarned: number
+  ticketsEarned?: number
   dailyCoinLimit: number
+  dailyTicketLimit?: number
   resetAt: string
 }
 
@@ -71,11 +82,26 @@ type GameActionResult = {
   seriesName?: string
   score?: number
   coinsAwarded?: number
+  ticketsAwarded?: number
   round?: number
   challenge?: Record<string, unknown>
   revealed?: RevealedCard[]
   matchedIndices?: number[]
   error?: string
+}
+
+function formatRewardSummary(coins: number, tickets = 0) {
+  const parts: string[] = []
+  if (coins > 0) parts.push(`${coins} monedas`)
+  if (tickets > 0) parts.push(`${tickets} tickets`)
+  return parts.length > 0 ? parts.join(' + ') : '0 monedas'
+}
+
+function formatEarnedVsMax(earnedCoins: number, maxCoins: number, earnedTickets = 0, maxTickets = 0) {
+  const parts: string[] = []
+  if (maxCoins > 0 || earnedCoins > 0) parts.push(`${earnedCoins} / ${maxCoins} monedas`)
+  if (maxTickets > 0 || earnedTickets > 0) parts.push(`${earnedTickets} / ${maxTickets} tickets`)
+  return parts.length > 0 ? parts.join(' · ') : '0 monedas'
 }
 
 type GameDefinition = {
@@ -562,7 +588,7 @@ export function MinigamesPage() {
       if (Array.isArray(next.guesses)) setGuessHistory(next.guesses)
       if (next.challenge) setChallenge(next.challenge)
       if (next.complete) {
-        showToast(`Partida terminada: +${next.coinsAwarded ?? 0} monedas.`)
+        showToast(`Partida terminada: +${formatRewardSummary(next.coinsAwarded ?? 0, next.ticketsAwarded ?? 0)}.`)
         await Promise.all([loadProgress(), refreshHome()])
       }
     } catch (error) {
@@ -640,7 +666,7 @@ export function MinigamesPage() {
       }
       if (next.complete) {
         setResult(next)
-        showToast(`Memorama terminado: +${next.coinsAwarded ?? 0} monedas.`)
+        showToast(`Memorama terminado: +${formatRewardSummary(next.coinsAwarded ?? 0, next.ticketsAwarded ?? 0)}.`)
         await Promise.all([loadProgress(), refreshHome()])
       }
     } catch (error) {
@@ -704,11 +730,16 @@ export function MinigamesPage() {
             <h1 className="mt-1 font-display text-3xl font-black uppercase sm:text-4xl">Minijuegos</h1>
           </div>
           <div className="border-2 border-black bg-panel px-4 py-3 text-right shadow-[0_4px_0_#000]">
-            <p className="text-[9px] font-black uppercase tracking-wider text-muted">Monedas ganadas hoy</p>
+            <p className="text-[9px] font-black uppercase tracking-wider text-muted">Recompensas ganadas hoy</p>
             <p className="mt-1 text-xl font-black tabular-nums text-amber-200">
               {progress?.coinsEarned ?? 0}
-              <span className="ml-1 text-xs text-muted">/ {progress?.dailyCoinLimit ?? 300}</span>
+              <span className="ml-1 text-xs text-muted">/ {progress?.dailyCoinLimit ?? 300} monedas</span>
             </p>
+            {(progress?.dailyTicketLimit ?? 0) > 0 && (
+              <p className="mt-0.5 text-xs font-black tabular-nums text-violet-200">
+                {progress?.ticketsEarned ?? 0} / {progress?.dailyTicketLimit ?? 0} tickets
+              </p>
+            )}
           </div>
         </header>
 
@@ -717,6 +748,7 @@ export function MinigamesPage() {
             const Icon = game.icon
             const item = progress?.games.find((entry) => entry.code === game.code)
             const playedToday = (item?.plays ?? 0) > 0
+            const isActive = item?.isActive ?? true
             return (
               <article
                 className="flex min-w-0 flex-col border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000] sm:p-5"
@@ -728,32 +760,40 @@ export function MinigamesPage() {
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="font-display text-lg font-black uppercase">{game.title}</h2>
+                      <h2 className="font-display text-lg font-black uppercase">{item?.title ?? game.title}</h2>
                       <span
                         className={`rounded-lg border-2 border-black px-2 py-0.5 text-[9px] font-black uppercase ${
-                          playedToday
-                            ? 'bg-emerald-300 text-ink'
-                            : 'bg-[#0b0d13] text-violet-200'
+                          !isActive
+                            ? 'bg-rose-300 text-ink'
+                            : playedToday
+                              ? 'bg-emerald-300 text-ink'
+                              : 'bg-[#0b0d13] text-violet-200'
                         }`}
                       >
-                        {playedToday ? 'Jugado hoy' : '1 partida diaria'}
+                        {!isActive ? 'Desactivado' : playedToday ? 'Jugado hoy' : '1 partida diaria'}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs leading-5 text-muted">{game.description}</p>
+                    <p className="mt-1 text-xs leading-5 text-muted">{item?.description ?? game.description}</p>
                   </div>
                 </div>
                 <div className="mt-5 flex items-center justify-between border-t-2 border-black pt-3 text-[10px] font-bold">
                   <span className="text-muted">Hoy</span>
                   <span className="text-amber-200">
-                    {item?.coinsEarned ?? 0} / {item?.maxCoins ?? 0} monedas
+                    {formatEarnedVsMax(
+                      item?.coinsEarned ?? 0,
+                      item?.maxCoins ?? 0,
+                      item?.ticketsEarned ?? 0,
+                      item?.maxTickets ?? 0,
+                    )}
                   </span>
                 </div>
                 <button
                   className="mt-4 min-h-11 border-2 border-black bg-violet-300 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000] transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-45"
+                  disabled={!isActive}
                   onClick={() => enterGame(game.code)}
                   type="button"
                 >
-                  {playedToday ? 'Partida diaria completada' : 'Entrar al juego'}
+                  {!isActive ? 'No disponible' : playedToday ? 'Partida diaria completada' : 'Entrar al juego'}
                 </button>
               </article>
             )
@@ -802,7 +842,13 @@ export function MinigamesPage() {
         </div>
         {gameProgress && (
           <p className="border-2 border-black bg-panel px-3 py-2 text-[10px] font-black text-amber-200">
-            {gameProgress.coinsEarned} / {gameProgress.maxCoins} monedas hoy
+            {formatEarnedVsMax(
+              gameProgress.coinsEarned,
+              gameProgress.maxCoins,
+              gameProgress.ticketsEarned ?? 0,
+              gameProgress.maxTickets ?? 0,
+            )}{' '}
+            hoy
           </p>
         )}
       </header>
@@ -812,11 +858,18 @@ export function MinigamesPage() {
           <p className="text-[10px] font-black uppercase tracking-[0.18em] text-violet-200">
             Cómo se juega
           </p>
-          <p className="mt-2 text-sm leading-6 text-white/85">{selectedDefinition?.instructions}</p>
+          <p className="mt-2 text-sm leading-6 text-white/85">
+            {gameProgress?.description ?? selectedDefinition?.instructions}
+          </p>
           {selectedGame === 'memory' && (
             <div className="mt-4 rounded-xl border-2 border-black bg-[#0b0d13] p-3">
               <p className="text-[10px] font-black uppercase tracking-wider text-violet-200">
-                Recompensas por movimientos (Límite: 3:00 min)
+                Parejas: {gameProgress?.pairsCount ?? 6} · Límite:{' '}
+                {formatCountdown(
+                  gameProgress?.timeLimitSeconds && gameProgress.timeLimitSeconds > 0
+                    ? gameProgress.timeLimitSeconds
+                    : 180,
+                )}
               </p>
               <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
                 {memoryRewardTiers.map((tier) => (
@@ -857,7 +910,8 @@ export function MinigamesPage() {
                 </div>
               )}
               <p className="text-xs font-black uppercase text-violet-200">
-                Intento {Math.min(guessAttempts + 1, 5)} de 5
+                Intento {Math.min(guessAttempts + 1, Number(activeSession.publicState.attemptLimit ?? gameProgress?.attemptsLimit ?? 5))} de{' '}
+                {Number(activeSession.publicState.attemptLimit ?? gameProgress?.attemptsLimit ?? 5)}
               </p>
               {!isComplete && (
                 <AnswerForm
@@ -904,7 +958,12 @@ export function MinigamesPage() {
             <div className="grid justify-items-center gap-4">
               {!isComplete && (
                 <>
-                  <p className="text-xs font-black uppercase text-violet-200">Ronda {currentRound} de 3</p>
+                  <p className="text-xs font-black uppercase text-violet-200">
+                    Ronda {currentRound} de{' '}
+                    {Array.isArray(activeSession.publicState.rounds)
+                      ? activeSession.publicState.rounds.length
+                      : (gameProgress?.roundsCount ?? 3)}
+                  </p>
                   {protectedImagePath && (
                     <div className="w-full max-w-[220px]">
                       <ProtectedChallengeCanvas
@@ -938,7 +997,12 @@ export function MinigamesPage() {
             <div className="grid justify-items-center gap-4">
               {!isComplete && (
                 <>
-                  <p className="text-xs font-black uppercase text-violet-200">Pregunta {currentRound} de 5</p>
+                  <p className="text-xs font-black uppercase text-violet-200">
+                    Pregunta {currentRound} de{' '}
+                    {Array.isArray(activeSession.publicState.rounds)
+                      ? activeSession.publicState.rounds.length
+                      : (gameProgress?.roundsCount ?? 5)}
+                  </p>
                   {protectedImagePath && (
                     <div className="w-full max-w-[190px]">
                       <ProtectedChallengeCanvas
@@ -980,7 +1044,7 @@ export function MinigamesPage() {
             <div className="grid justify-items-center gap-4">
               <div className="flex w-full max-w-lg flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-black bg-[#0b0d13] px-3.5 py-2.5 text-xs font-black uppercase">
                 <span className="text-violet-200">
-                  Parejas: {matchedIndices.length / 2} / 6
+                  Parejas: {matchedIndices.length / 2} / {Math.max(1, cardCount / 2)}
                 </span>
                 <span className="text-white tabular-nums">
                   Movimientos: {memoryMoves}
@@ -1056,9 +1120,9 @@ export function MinigamesPage() {
                   {result.seriesName ? ` (${result.seriesName})` : ''}
                 </p>
               )}
-              {typeof result.coinsAwarded === 'number' && (
+              {(typeof result.coinsAwarded === 'number' || typeof result.ticketsAwarded === 'number') && (
                 <p className="text-sm font-black text-amber-200">
-                  +{result.coinsAwarded} monedas
+                  +{formatRewardSummary(result.coinsAwarded ?? 0, result.ticketsAwarded ?? 0)}
                 </p>
               )}
               <button

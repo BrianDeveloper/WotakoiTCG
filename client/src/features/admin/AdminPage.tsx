@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
-import { CalendarDays, ExternalLink, Layers3, ListChecks, LoaderCircle, LockKeyhole, Pencil, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Users, X } from 'lucide-react'
+import { CalendarDays, Coins, ExternalLink, Gamepad2, Layers3, ListChecks, LoaderCircle, LockKeyhole, Pencil, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Users, X } from 'lucide-react'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
 import { useAuth } from '../../auth/useAuth'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
 import { AdminBannersPanel } from './AdminBannersPanel'
 import { AdminAdventCalendarPanel } from './AdminAdventCalendarPanel'
+import { AdminEconomyPanel } from './AdminEconomyPanel'
+import { AdminMinigamesPanel } from './AdminMinigamesPanel'
 import { AdminQuestsPanel } from './AdminQuestsPanel'
 import { AdminUsersPanel } from './AdminUsersPanel'
 import { CollapsibleAdminSection } from './CollapsibleAdminSection'
@@ -341,6 +343,8 @@ export function AdminPage() {
     importQueue: true,
     existingCards: true,
     banners: false,
+    economy: false,
+    minigames: false,
     quests: false,
     advent: false,
     users: false,
@@ -939,6 +943,22 @@ export function AdminPage() {
           >
             <Users aria-hidden="true" className="h-4 w-4 text-emerald-200" />
             Usuarios
+          </button>
+          <button
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-panel px-3 text-xs font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-[#181d2c]"
+            onClick={() => jumpToSection('economy', 'admin-economy')}
+            type="button"
+          >
+            <Coins aria-hidden="true" className="h-4 w-4 text-amber-200" />
+            Recarga y economía
+          </button>
+          <button
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-panel px-3 text-xs font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-[#181d2c]"
+            onClick={() => jumpToSection('minigames', 'admin-minigames')}
+            type="button"
+          >
+            <Gamepad2 aria-hidden="true" className="h-4 w-4 text-violet-200" />
+            Minijuegos
           </button>
         </nav>
       )}
@@ -1706,6 +1726,20 @@ export function AdminPage() {
             cards={cards}
             onToggle={() => toggleSection('users')}
             open={openSections.users}
+            token={token}
+          />
+        )}
+        {authorized === true && (
+          <AdminEconomyPanel
+            onToggle={() => toggleSection('economy')}
+            open={openSections.economy}
+            token={token}
+          />
+        )}
+        {authorized === true && (
+          <AdminMinigamesPanel
+            onToggle={() => toggleSection('minigames')}
+            open={openSections.minigames}
             token={token}
           />
         )}

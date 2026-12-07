@@ -81,7 +81,7 @@ adventCalendarRouter.get('/advent-calendar', async (_request, response) => {
       isAvailable,
       isClaimed: Boolean(claim),
       canClaim: isAvailable && !claim,
-      canAfford: walletData.tickets + reward.reward_tickets <= 100,
+      canAfford: true,
       claimedAt: claim?.claimed_at ?? null,
     }
   })

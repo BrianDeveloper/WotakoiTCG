@@ -74,7 +74,7 @@ function TicketRewards() {
 
   const dropReady = data.drop.pendingTickets > 0 || dropSeconds === 0
   const dailyReady = dailySeconds === 0
-  const walletFull = data.wallet.tickets >= 100
+  const dropLimitReached = data.drop.dailyClaimed >= data.drop.dailyLimit
 
   return (
     <section className="rounded-2xl border-2 border-black bg-panel p-4 shadow-[0_4px_0_#000] sm:p-5">
@@ -85,8 +85,11 @@ function TicketRewards() {
           </p>
           <h2 className="mt-1 font-display text-xl font-black uppercase">Recarga y daily</h2>
         </div>
-        <span className="border-2 border-black bg-[#202538] px-2.5 py-1 text-[10px] font-black text-white">
-          {data.wallet.tickets} / 100
+        <span
+          className="border-2 border-black bg-[#202538] px-2.5 py-1 text-[10px] font-black text-white"
+          title="Tickets reclamados hoy desde el Drop de tickets"
+        >
+          {data.drop.dailyClaimed} / {data.drop.dailyLimit}
         </span>
       </div>
 
@@ -100,26 +103,26 @@ function TicketRewards() {
               <div>
                 <h3 className="text-sm font-black">Drop de tickets</h3>
                 <p className="mt-1 text-[10px] leading-4 text-muted">
-                  1 cada 5 min · guarda hasta 3
+                  1 cada {data.drop.intervalMinutes} min · guarda hasta {data.drop.maxPending}
                 </p>
               </div>
             </div>
             <span className="shrink-0 text-xs font-black tabular-nums text-amber-100">
-              {data.drop.pendingTickets >= 3
-                ? '3 listos'
+              {data.drop.pendingTickets >= data.drop.maxPending
+                ? `${data.drop.maxPending} listos`
                 : `${data.drop.pendingTickets} + ${formatCountdown(dropSeconds)}`}
             </span>
           </div>
           <button
             className="mt-3 min-h-10 w-full rounded-lg border-2 border-black bg-amber-200 px-3 text-xs font-black text-ink shadow-[0_3px_0_#000] disabled:cursor-not-allowed disabled:opacity-40"
-            disabled={!dropReady || walletFull || claiming !== null}
+            disabled={!dropReady || dropLimitReached || claiming !== null}
             onClick={() => void claimTickets('drop')}
             type="button"
           >
             {claiming === 'drop'
               ? 'Reclamando...'
-              : walletFull
-                ? 'Inventario de tickets lleno'
+              : dropLimitReached
+                ? 'Límite diario de recarga alcanzado'
                 : data.drop.pendingTickets > 0
                   ? `Reclamar ${data.drop.pendingTickets} tickets`
                   : dropReady
@@ -136,7 +139,9 @@ function TicketRewards() {
               </span>
               <div>
                 <h3 className="text-sm font-black">Regalo diario</h3>
-                <p className="mt-1 text-[10px] leading-4 text-muted">10 tickets cada 24 horas</p>
+                <p className="mt-1 text-[10px] leading-4 text-muted">
+                  {data.dailyGift.tickets} tickets cada 24 horas
+                </p>
               </div>
             </div>
             <span className="shrink-0 text-xs font-black tabular-nums text-violet-100">
@@ -145,17 +150,15 @@ function TicketRewards() {
           </div>
           <button
             className="mt-3 min-h-10 w-full rounded-lg border-2 border-black bg-violet-300 px-3 text-xs font-black text-ink shadow-[0_3px_0_#000] disabled:cursor-not-allowed disabled:opacity-40"
-            disabled={!dailyReady || walletFull || claiming !== null}
+            disabled={!dailyReady || claiming !== null}
             onClick={() => void claimTickets('daily')}
             type="button"
           >
             {claiming === 'daily'
               ? 'Reclamando...'
-              : walletFull
-                ? 'Inventario de tickets lleno'
-                : dailyReady
-                  ? 'Reclamar 10 tickets'
-                  : 'Regresa pronto'}
+              : dailyReady
+                ? `Reclamar ${data.dailyGift.tickets} tickets`
+                : 'Regresa pronto'}
           </button>
         </article>
       </div>

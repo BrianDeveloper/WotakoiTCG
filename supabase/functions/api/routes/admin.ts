@@ -238,6 +238,28 @@ const adminGrantCardsSchema = z.object({
   quantity: z.number().int().min(1).max(10).default(1),
 })
 
+const economySettingsSchema = z.object({
+  drop_daily_limit: z.number().int().min(1).max(10000),
+  drop_interval_minutes: z.number().int().min(1).max(1440),
+  drop_max_pending: z.number().int().min(1).max(100),
+  daily_gift_tickets: z.number().int().min(1).max(1000),
+})
+
+const minigameConfigPatchSchema = z
+  .object({
+    title: z.string().trim().min(1).max(80).optional(),
+    description: z.string().trim().max(300).optional(),
+    reward_type: z.enum(['tickets', 'coins', 'both']).optional(),
+    reward_tickets: z.number().int().min(0).max(1000).optional(),
+    reward_coins: z.number().int().min(0).max(100000).optional(),
+    rounds_count: z.number().int().min(1).max(20).optional(),
+    time_limit_seconds: z.number().int().min(0).max(3600).optional(),
+    attempts_limit: z.number().int().min(1).max(15).optional(),
+    pairs_count: z.number().int().min(2).max(12).optional(),
+    is_active: z.boolean().optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, 'At least one field is required.')
+
 export const adminRouter = new Hono<AppEnv>()
 adminRouter.use('*', requireAdmin)
 
@@ -857,4 +879,119 @@ adminRouter.post('/users/:userId/cards', async (c) => {
   }
 
   return c.json({ grantedCount: rows.length, userId: userId.data }, 201)
+})
+
+adminRouter.get('/economy', async (c) => {
+  const { data, error } = await supabaseAdmin
+    .from('economy_settings')
+    .select('drop_daily_limit, drop_interval_minutes, drop_max_pending, daily_gift_tickets, updated_at')
+    .eq('id', 1)
+    .maybeSingle()
+
+  if (error) {
+    console.error('Unable to load economy settings.', error)
+    return c.json({ error: 'No se pudo cargar la configuración económica.' }, 500)
+  }
+
+  return c.json({
+    settings: data ?? {
+      drop_daily_limit: 100,
+      drop_interval_minutes: 5,
+      drop_max_pending: 3,
+      daily_gift_tickets: 10,
+      updated_at: new Date().toISOString(),
+    },
+  })
+})
+
+adminRouter.put('/economy', async (c) => {
+  const rawBody = await c.req.json().catch(() => null)
+  const parsed = economySettingsSchema.safeParse(rawBody)
+  if (!parsed.success) {
+    return c.json({ error: 'Parámetros de economía inválidos.', details: parsed.error.flatten() }, 400)
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('economy_settings')
+    .upsert({ id: 1, ...parsed.data, updated_at: new Date().toISOString() }, { onConflict: 'id' })
+    .select('drop_daily_limit, drop_interval_minutes, drop_max_pending, daily_gift_tickets, updated_at')
+    .single()
+
+  if (error) {
+    console.error('Unable to save economy settings.', error)
+    return c.json({ error: 'No se pudo guardar la configuración económica.' }, 500)
+  }
+
+  return c.json({ settings: data })
+})
+
+adminRouter.get('/minigames', async (c) => {
+  const { data, error } = await supabaseAdmin
+    .from('minigame_configs')
+    .select(
+      'game_code, title, description, reward_type, reward_tickets, reward_coins, rounds_count, time_limit_seconds, attempts_limit, pairs_count, is_active, updated_at',
+    )
+    .order('game_code')
+
+  if (error) {
+    console.error('Unable to load minigame configs.', error)
+    return c.json({ error: 'No se pudo cargar la configuración de minijuegos.' }, 500)
+  }
+
+  return c.json({ minigames: data ?? [] })
+})
+
+adminRouter.patch('/minigames/:gameCode', async (c) => {
+  const gameCode = z
+    .enum(['guess_character', 'silhouette_express', 'memory', 'series_trivia'])
+    .safeParse(c.req.param('gameCode'))
+  const rawBody = await c.req.json().catch(() => null)
+  const parsed = minigameConfigPatchSchema.safeParse(rawBody)
+  if (!gameCode.success || !parsed.success) {
+    return c.json({ error: 'Configuración de minijuego inválida.' }, 400)
+  }
+
+  const { data: existing, error: fetchError } = await supabaseAdmin
+    .from('minigame_configs')
+    .select('reward_type, reward_tickets, reward_coins')
+    .eq('game_code', gameCode.data)
+    .maybeSingle()
+
+  if (fetchError) {
+    console.error('Unable to load existing minigame config.', fetchError)
+    return c.json({ error: 'No se pudo verificar el minijuego.' }, 500)
+  }
+  if (!existing) {
+    return c.json({ error: 'Minijuego no encontrado.' }, 404)
+  }
+
+  const nextType = parsed.data.reward_type ?? existing.reward_type
+  const nextTickets = parsed.data.reward_tickets ?? existing.reward_tickets
+  const nextCoins = parsed.data.reward_coins ?? existing.reward_coins
+  if (
+    (nextType === 'tickets' && nextTickets <= 0) ||
+    (nextType === 'coins' && nextCoins <= 0) ||
+    (nextType === 'both' && (nextTickets <= 0 || nextCoins <= 0))
+  ) {
+    return c.json(
+      { error: 'La recompensa seleccionada debe ser mayor que 0 para el tipo elegido.' },
+      400,
+    )
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('minigame_configs')
+    .update({ ...parsed.data, updated_at: new Date().toISOString() })
+    .eq('game_code', gameCode.data)
+    .select(
+      'game_code, title, description, reward_type, reward_tickets, reward_coins, rounds_count, time_limit_seconds, attempts_limit, pairs_count, is_active, updated_at',
+    )
+    .single()
+
+  if (error) {
+    console.error('Unable to update minigame config.', error)
+    return c.json({ error: 'No se pudo actualizar la configuración del minijuego.' }, 400)
+  }
+
+  return c.json({ minigame: data })
 })

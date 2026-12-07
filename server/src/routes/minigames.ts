@@ -24,22 +24,30 @@ const sessionSchema = z.object({
 })
 const answerSchema = z.union([
   z.object({ answer: z.string().trim().min(1).max(100) }).strict(),
-  z.object({ index: z.number().int().min(0).max(11) }).strict(),
+  z.object({ index: z.number().int().min(0).max(23) }).strict(),
   z.object({ timeout: z.literal(true) }).strict(),
 ])
 const progressSchema = z.object({
   game_code: gameCodeSchema,
   plays: z.number().int(),
   coins_earned: z.number().int(),
+  tickets_earned: z.number().int().default(0),
   completed_at: z.string().nullable(),
 })
 
-const gameDefinitions = [
-  { code: 'guess_character', title: 'Adivina el personaje', maxCoins: 120 },
-  { code: 'silhouette_express', title: 'Silueta Express', maxCoins: 60 },
-  { code: 'memory', title: 'Memorama', maxCoins: 50 },
-  { code: 'series_trivia', title: 'Trivia de series', maxCoins: 50 },
-] as const
+type MinigameConfigRow = {
+  game_code: GameCode
+  title: string
+  description: string
+  reward_type: 'tickets' | 'coins' | 'both'
+  reward_tickets: number
+  reward_coins: number
+  rounds_count: number
+  time_limit_seconds: number
+  attempts_limit: number
+  pairs_count: number
+  is_active: boolean
+}
 
 type MinigameCard = z.infer<typeof cardSchema>
 
@@ -165,7 +173,7 @@ function makeSilhouetteChallenge(cards: MinigameCard[]) {
   }
 }
 
-function makeMemoryChallenge(cards: MinigameCard[]) {
+function makeMemoryChallenge(cards: MinigameCard[], timeLimitSeconds: number) {
   const board = shuffle(cards.flatMap((card) => [
     {
       pairKey: card.id,
@@ -189,12 +197,12 @@ function makeMemoryChallenge(cards: MinigameCard[]) {
     },
   ]))
   return {
-    publicPayload: { cardCount: board.length, timeLimitSeconds: 180 },
+    publicPayload: { cardCount: board.length, timeLimitSeconds },
     solution: { board },
   }
 }
 
-function makeTriviaChallenge(cards: MinigameCard[]) {
+function makeTriviaChallenge(cards: MinigameCard[], roundsCount: number) {
   const bySeries = new Map<string, MinigameCard>()
   for (const card of cards) {
     const cleanSeries = card.series_name.trim()
@@ -204,11 +212,15 @@ function makeTriviaChallenge(cards: MinigameCard[]) {
     }
   }
   const distinctSeriesCards = [...bySeries.values()]
-  if (distinctSeriesCards.length < 5) return null
+  const targetRounds = Math.max(1, roundsCount)
+  if (distinctSeriesCards.length < targetRounds) return null
 
   const seriesNames = distinctSeriesCards.map((card) => card.series_name)
-  const questions = shuffle(distinctSeriesCards).slice(0, 5).map((card) => {
-    const alternatives = shuffle(seriesNames.filter((name) => name !== card.series_name)).slice(0, 3)
+  const questions = shuffle(distinctSeriesCards).slice(0, targetRounds).map((card) => {
+    const alternatives = shuffle(seriesNames.filter((name) => name !== card.series_name)).slice(
+      0,
+      Math.min(3, Math.max(1, seriesNames.length - 1)),
+    )
     return {
       question: `¿A qué serie pertenece ${card.name}?`,
       imageUrl: card.image_url,
@@ -240,18 +252,24 @@ minigamesRouter.get('/minigames', async (_request, response) => {
   const resetAt = new Date(
     Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1),
   ).toISOString()
-  const { data, error } = await supabaseAdmin
-    .from('minigame_daily_progress')
-    .select('game_code, plays, coins_earned, completed_at')
-    .eq('user_id', userId)
-    .eq('play_day', today)
+  const [configsResult, progressResult] = await Promise.all([
+    supabaseAdmin
+      .from('minigame_configs')
+      .select('game_code, title, description, reward_type, reward_tickets, reward_coins, rounds_count, time_limit_seconds, attempts_limit, pairs_count, is_active')
+      .order('game_code'),
+    supabaseAdmin
+      .from('minigame_daily_progress')
+      .select('game_code, plays, coins_earned, tickets_earned, completed_at')
+      .eq('user_id', userId)
+      .eq('play_day', today),
+  ])
 
-  if (error) {
-    console.error('Unable to load daily minigame progress.', error)
+  if (configsResult.error || progressResult.error) {
+    console.error('Unable to load daily minigame progress.', configsResult.error ?? progressResult.error)
     response.status(500).json({ error: 'Unable to load minigame progress.' })
     return
   }
-  const parsedProgress = z.array(progressSchema).safeParse(data ?? [])
+  const parsedProgress = z.array(progressSchema).safeParse(progressResult.data ?? [])
   if (!parsedProgress.success) {
     console.error('Minigame daily progress has an invalid shape.', parsedProgress.error)
     response.status(500).json({ error: 'Minigame progress data is invalid.' })
@@ -259,19 +277,47 @@ minigamesRouter.get('/minigames', async (_request, response) => {
   }
   const progressByGame = new Map(parsedProgress.data.map((item) => [item.game_code, item]))
   const coinsEarned = parsedProgress.data.reduce((total, item) => total + item.coins_earned, 0)
+  const ticketsEarned = parsedProgress.data.reduce((total, item) => total + item.tickets_earned, 0)
+
+  const configs = (configsResult.data ?? []) as MinigameConfigRow[]
+  const orderedCodes: GameCode[] = ['guess_character', 'silhouette_express', 'memory', 'series_trivia']
+  const configMap = new Map(configs.map((cfg) => [cfg.game_code, cfg]))
+
+  const games = orderedCodes.flatMap((code) => {
+    const cfg = configMap.get(code)
+    if (!cfg) return []
+    const progress = progressByGame.get(code)
+    const maxCoins = cfg.reward_type === 'coins' || cfg.reward_type === 'both' ? cfg.reward_coins : 0
+    const maxTickets = cfg.reward_type === 'tickets' || cfg.reward_type === 'both' ? cfg.reward_tickets : 0
+    return [{
+      code: cfg.game_code,
+      title: cfg.title,
+      description: cfg.description,
+      rewardType: cfg.reward_type,
+      maxCoins,
+      maxTickets,
+      roundsCount: cfg.rounds_count,
+      timeLimitSeconds: cfg.time_limit_seconds,
+      attemptsLimit: cfg.attempts_limit,
+      pairsCount: cfg.pairs_count,
+      isActive: cfg.is_active,
+      plays: progress?.plays ?? 0,
+      coinsEarned: progress?.coins_earned ?? 0,
+      ticketsEarned: progress?.tickets_earned ?? 0,
+      completedAt: progress?.completed_at ?? null,
+      remainingCoins: Math.max(0, maxCoins - (progress?.coins_earned ?? 0)),
+    }]
+  })
+
+  const dailyCoinLimit = games.reduce((sum, g) => sum + (g.isActive ? g.maxCoins : 0), 0)
+  const dailyTicketLimit = games.reduce((sum, g) => sum + (g.isActive ? g.maxTickets : 0), 0)
+
   response.json({
-    games: gameDefinitions.map((game) => {
-      const progress = progressByGame.get(game.code)
-      return {
-        ...game,
-        plays: progress?.plays ?? 0,
-        coinsEarned: progress?.coins_earned ?? 0,
-        completedAt: progress?.completed_at ?? null,
-        remainingCoins: Math.max(0, game.maxCoins - (progress?.coins_earned ?? 0)),
-      }
-    }),
+    games,
     coinsEarned,
-    dailyCoinLimit: 300,
+    ticketsEarned,
+    dailyCoinLimit,
+    dailyTicketLimit,
     resetAt,
   })
 })
@@ -306,6 +352,23 @@ minigamesRouter.post('/minigames/:gameCode/start', async (request, response) => 
     return
   }
 
+  const { data: configData, error: configError } = await supabaseAdmin
+    .from('minigame_configs')
+    .select('game_code, title, description, reward_type, reward_tickets, reward_coins, rounds_count, time_limit_seconds, attempts_limit, pairs_count, is_active')
+    .eq('game_code', gameCode.data)
+    .maybeSingle()
+
+  if (configError || !configData) {
+    console.error('Unable to load minigame config.', configError)
+    response.status(500).json({ error: 'No se pudo cargar la configuración del minijuego.' })
+    return
+  }
+  const config = configData as MinigameConfigRow
+  if (!config.is_active) {
+    response.status(409).json({ error: 'Este minijuego está desactivado temporalmente.' })
+    return
+  }
+
   let publicPayload: Record<string, unknown>
   let solution: Record<string, unknown>
   if (gameCode.data === 'guess_character') {
@@ -320,34 +383,41 @@ minigamesRouter.post('/minigames/:gameCode/start', async (request, response) => 
       response.status(409).json({ error: 'No active cards with images are available for minigames.' })
       return
     }
-    publicPayload = { attemptLimit: 5 }
+    publicPayload = { attemptLimit: config.attempts_limit, timeLimitSeconds: config.time_limit_seconds }
     solution = { answer: card.name, seriesName: card.series_name, imageUrl: card.image_url }
   } else if (gameCode.data === 'silhouette_express') {
-    const sampled = await sampleCards(3, 'silhouette_express', true)
+    const rounds = Math.max(1, config.rounds_count)
+    const sampled = await sampleCards(rounds, 'silhouette_express', true)
     if (sampled.error) {
       console.error('Unable to sample cards for Silhouette Express.', sampled.error)
       response.status(500).json({ error: 'Unable to prepare Silhouette Express.' })
       return
     }
-    if (sampled.cards === null || sampled.cards.length < 3) {
-      response.status(409).json({ error: 'At least three active cards with images are needed.' })
+    if (sampled.cards === null || sampled.cards.length < rounds) {
+      response.status(409).json({ error: `Se necesitan al menos ${rounds} cartas activas con imagen.` })
       return
     }
-    ({ publicPayload, solution } = makeSilhouetteChallenge(sampled.cards))
+    ;({ publicPayload, solution } = makeSilhouetteChallenge(sampled.cards))
+    publicPayload = { ...publicPayload, timeLimitSeconds: config.time_limit_seconds }
   } else if (gameCode.data === 'memory') {
-    const sampled = await sampleCards(6, 'memory', true)
+    const pairs = Math.max(2, config.pairs_count)
+    const sampled = await sampleCards(pairs, 'memory', true)
     if (sampled.error) {
       console.error('Unable to sample cards for Memory.', sampled.error)
       response.status(500).json({ error: 'Unable to prepare the memory board.' })
       return
     }
-    if (sampled.cards === null || sampled.cards.length < 6) {
-      response.status(409).json({ error: 'At least six active cards with images are needed.' })
+    if (sampled.cards === null || sampled.cards.length < pairs) {
+      response.status(409).json({ error: `Se necesitan al menos ${pairs} cartas activas con imagen.` })
       return
     }
-    ({ publicPayload, solution } = makeMemoryChallenge(sampled.cards))
+    ;({ publicPayload, solution } = makeMemoryChallenge(
+      sampled.cards,
+      config.time_limit_seconds > 0 ? config.time_limit_seconds : 180,
+    ))
   } else {
-    const sampled = await sampleCards(30, 'series_trivia', true)
+    const rounds = Math.max(1, config.rounds_count)
+    const sampled = await sampleCards(Math.max(30, rounds * 5), 'series_trivia', true)
     if (sampled.error) {
       console.error('Unable to sample cards for Series Trivia.', sampled.error)
       response.status(500).json({ error: 'Unable to prepare Series Trivia.' })
@@ -357,14 +427,15 @@ minigamesRouter.post('/minigames/:gameCode/start', async (request, response) => 
       response.status(409).json({ error: 'Active cards with images are needed for trivia.' })
       return
     }
-    const challenge = makeTriviaChallenge(sampled.cards)
+    const challenge = makeTriviaChallenge(sampled.cards, rounds)
     if (!challenge) {
       response.status(409).json({
-        error: 'Trivia de series necesita al menos 5 cartas activas con imagen de 5 series diferentes.',
+        error: `Trivia de series necesita al menos ${rounds} cartas activas con imagen de ${rounds} series diferentes.`,
       })
       return
     }
-    ({ publicPayload, solution } = challenge)
+    ;({ publicPayload, solution } = challenge)
+    publicPayload = { ...publicPayload, timeLimitSeconds: config.time_limit_seconds }
   }
 
   const { data, error } = await supabaseAdmin.rpc('start_minigame_session', {
@@ -391,7 +462,7 @@ minigamesRouter.get('/minigames/sessions/:sessionId/image', async (request, resp
   const sessionId = z.string().uuid().safeParse(request.params.sessionId)
   const roundParam = request.query.round === undefined
     ? null
-    : z.coerce.number().int().min(1).max(5).safeParse(request.query.round)
+    : z.coerce.number().int().min(1).max(20).safeParse(request.query.round)
   if (!sessionId.success || (roundParam !== null && !roundParam.success)) {
     response.status(400).json({ error: 'Invalid minigame image request.' })
     return
@@ -427,7 +498,7 @@ minigamesRouter.get('/minigames/sessions/:sessionId/image', async (request, resp
   let attempt = 0
 
   if (sessionRow.game_code === 'guess_character') {
-    attempt = Math.max(0, Math.min(4, Number(stateRecord.attempts ?? 0) || 0))
+    attempt = Math.max(0, Math.min(14, Number(stateRecord.attempts ?? 0) || 0))
     sourceUrl = typeof solutionRecord.imageUrl === 'string'
       ? solutionRecord.imageUrl
       : typeof publicRecord.imageUrl === 'string'

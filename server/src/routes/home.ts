@@ -9,12 +9,19 @@ const pullRequestSchema = z.object({
 }).default({ count: 1 })
 const rarityOrder = ['mythic', 'legendary', 'epic', 'rare', 'common']
 
-function getDropStatus(data: unknown) {
+function getDropStatus(data: unknown, resetAt: string) {
   const row = Array.isArray(data) ? data[0] : data
   if (!row || typeof row !== 'object') {
     throw new Error('Ticket regeneration status is unavailable.')
   }
-  const status = row as { pending_tickets?: unknown; seconds_to_next?: unknown }
+  const status = row as {
+    pending_tickets?: unknown
+    seconds_to_next?: unknown
+    max_pending?: unknown
+    interval_minutes?: unknown
+    daily_claimed?: unknown
+    daily_limit?: unknown
+  }
   if (
     typeof status.pending_tickets !== 'number' ||
     typeof status.seconds_to_next !== 'number'
@@ -24,6 +31,11 @@ function getDropStatus(data: unknown) {
   return {
     pendingTickets: status.pending_tickets,
     secondsToNext: status.seconds_to_next,
+    maxPending: typeof status.max_pending === 'number' ? status.max_pending : 3,
+    intervalMinutes: typeof status.interval_minutes === 'number' ? status.interval_minutes : 5,
+    dailyClaimed: typeof status.daily_claimed === 'number' ? status.daily_claimed : 0,
+    dailyLimit: typeof status.daily_limit === 'number' ? status.daily_limit : 100,
+    dailyResetAt: resetAt,
   }
 }
 
@@ -69,6 +81,7 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
   const [
     wallet,
     dailyGift,
+    economySettings,
     banners,
     rates,
     featured,
@@ -86,6 +99,11 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
       .eq('claim_type', 'daily_gift')
       .order('claimed_at', { ascending: false })
       .limit(1)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('economy_settings')
+      .select('daily_gift_tickets')
+      .eq('id', 1)
       .maybeSingle(),
     supabaseAdmin
       .from('banners')
@@ -122,6 +140,7 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
     Object.entries({
       wallet: wallet.error,
       dailyGift: dailyGift.error,
+      economySettings: economySettings.error,
       banners: banners.error,
       bannerRates: rates.error,
       featuredCards: featured.error,
@@ -145,7 +164,7 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
 
   let drop: ReturnType<typeof getDropStatus>
   try {
-    drop = getDropStatus(dropStatus.data)
+    drop = getDropStatus(dropStatus.data, resetAt)
   } catch (error) {
     console.error('Invalid ticket regeneration status.', error)
     response.status(500).json({ error: 'Unable to load ticket regeneration status.' })
@@ -204,7 +223,7 @@ homeRouter.get('/home', requireUser, async (_request, response) => {
     wallet: wallet.data,
     drop,
     dailyGift: {
-      tickets: 10,
+      tickets: economySettings.data?.daily_gift_tickets ?? 10,
       secondsRemaining: dailyGiftSecondsRemaining,
       claimedAt: dailyGift.data?.claimed_at ?? null,
     },
