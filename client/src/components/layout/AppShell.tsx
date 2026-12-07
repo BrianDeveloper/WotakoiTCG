@@ -9,6 +9,7 @@ import { apiRequest } from '../../lib/api'
 import { useHomeData } from '../../features/home/useHomeData'
 import { usePreferences } from '../../features/profile/usePreferences'
 import { ReportWidget } from '../../features/reports/ReportWidget'
+import { HelpButton } from '../../features/help/HelpButton'
 
 function Brand() {
   return (
@@ -237,6 +238,7 @@ export function AppShell({ children }: PropsWithChildren) {
                 )}
                 <span className="hidden max-w-28 truncate text-xs font-black text-white md:block">{displayName}</span>
               </NavLink>
+              <HelpButton isAdmin={isAdmin} />
               <button
                 aria-label="Cerrar sesión"
                 className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-black bg-panel text-muted shadow-[0_3px_0_#000] transition hover:bg-rose-300 hover:text-ink"
