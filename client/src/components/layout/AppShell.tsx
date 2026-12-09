@@ -10,6 +10,7 @@ import { useHomeData } from '../../features/home/useHomeData'
 import { usePreferences } from '../../features/profile/usePreferences'
 import { ReportWidget } from '../../features/reports/ReportWidget'
 import { HelpButton } from '../../features/help/HelpButton'
+import { NotificationBell } from '../../features/notifications/NotificationBell'
 
 function Brand() {
   return (
@@ -195,7 +196,7 @@ export function AppShell({ children }: PropsWithChildren) {
             <div className="flex min-w-0 items-center gap-2 sm:gap-4">
               <Brand />
             </div>
-            <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
               {homeData && (
                 <div aria-label="Saldo" className="flex min-w-0 items-center gap-1.5 sm:gap-2" role="group">
                   <span className="inline-flex min-h-9 items-center gap-1.5 rounded-full border-2 border-black bg-panel px-2.5 text-[10px] font-black text-white shadow-[0_3px_0_#000] sm:px-3 sm:text-xs">
@@ -217,7 +218,7 @@ export function AppShell({ children }: PropsWithChildren) {
               <NavLink
                 aria-label={`Perfil de ${displayName}`}
                 className={({ isActive }) =>
-                  `flex min-h-10 items-center gap-2 rounded-full border-2 border-black bg-panel p-1 pr-2 shadow-[0_3px_0_#000] transition hover:bg-panel-raised ${
+                  `hidden min-h-10 items-center gap-2 rounded-full border-2 border-black bg-panel p-1 pr-2 shadow-[0_3px_0_#000] transition hover:bg-panel-raised sm:flex ${
                     isActive ? 'ring-2 ring-violet-300' : ''
                   }`
                 }
@@ -238,6 +239,7 @@ export function AppShell({ children }: PropsWithChildren) {
                 )}
                 <span className="hidden max-w-28 truncate text-xs font-black text-white md:block">{displayName}</span>
               </NavLink>
+              <NotificationBell />
               <HelpButton isAdmin={isAdmin} />
               <button
                 aria-label="Cerrar sesión"

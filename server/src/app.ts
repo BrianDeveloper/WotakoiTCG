@@ -8,6 +8,7 @@ import { collectionRouter } from './routes/collection.js'
 import { homeRouter } from './routes/home.js'
 import { marketRouter } from './routes/market.js'
 import { minigamesRouter } from './routes/minigames.js'
+import { notificationsRouter } from './routes/notifications.js'
 import { profileRouter } from './routes/profile.js'
 import { adminReportsRouter, reportsRouter } from './routes/reports.js'
 import { socialRouter } from './routes/social.js'
@@ -29,5 +30,6 @@ app.use('/api', homeRouter)
 app.use('/api', collectionRouter)
 app.use('/api', marketRouter)
 app.use('/api', minigamesRouter)
+app.use('/api', notificationsRouter)
 app.use('/api', profileRouter)
 app.use('/api', socialRouter)

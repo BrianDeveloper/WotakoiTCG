@@ -11,6 +11,7 @@ type EconomySettings = {
   drop_max_pending: number
   daily_gift_tickets: number
   pull_history_retention_days: number
+  notification_retention_days: number
   updated_at?: string
 }
 
@@ -31,6 +32,7 @@ export function AdminEconomyPanel({
     drop_max_pending: 3,
     daily_gift_tickets: 10,
     pull_history_retention_days: 30,
+    notification_retention_days: 30,
   })
   const [loading, setLoading] = useState(false)
   const [loadedOnce, setLoadedOnce] = useState(false)
@@ -74,6 +76,7 @@ export function AdminEconomyPanel({
           drop_max_pending: settings.drop_max_pending,
           daily_gift_tickets: settings.daily_gift_tickets,
           pull_history_retention_days: settings.pull_history_retention_days,
+          notification_retention_days: settings.notification_retention_days,
         }),
       })
       setSettings(response.settings)
@@ -97,7 +100,7 @@ export function AdminEconomyPanel({
       id="admin-economy"
       onToggle={onToggle}
       open={open}
-      subtitle="Define el límite diario exclusivo del Drop de tickets, su intervalo, tope acumulable y el regalo diario."
+      subtitle="Define el límite diario exclusivo del Drop de tickets, su intervalo, tope acumulable, regalo diario y retención de datos."
       title="Recarga y economía"
     >
       {error && (
@@ -194,10 +197,10 @@ export function AdminEconomyPanel({
               </span>
             </label>
 
-            <label className="rounded-xl border-2 border-black bg-[#0b0d13] p-3 text-xs font-bold text-muted sm:col-span-2 lg:col-span-4">
+            <label className="rounded-xl border-2 border-black bg-[#0b0d13] p-3 text-xs font-bold text-muted sm:col-span-2">
               Retención del historial de tiradas (días)
               <input
-                className="mt-2 min-h-10 w-full max-w-xs rounded-lg border-2 border-black bg-panel px-3 text-sm font-black text-white outline-none focus:border-violet-300"
+                className="mt-2 min-h-10 w-full rounded-lg border-2 border-black bg-panel px-3 text-sm font-black text-white outline-none focus:border-violet-300"
                 max={365}
                 min={1}
                 onChange={(event) =>
@@ -214,6 +217,29 @@ export function AdminEconomyPanel({
               />
               <span className="mt-1.5 block text-[10px] font-medium text-muted">
                 Días antes de que los registros antiguos del historial expiren automáticamente (por defecto 30).
+              </span>
+            </label>
+
+            <label className="rounded-xl border-2 border-black bg-[#0b0d13] p-3 text-xs font-bold text-muted sm:col-span-2">
+              Retención de notificaciones (días)
+              <input
+                className="mt-2 min-h-10 w-full rounded-lg border-2 border-black bg-panel px-3 text-sm font-black text-white outline-none focus:border-violet-300"
+                max={365}
+                min={1}
+                onChange={(event) =>
+                  setSettings((prev) => ({
+                    ...prev,
+                    notification_retention_days: Math.max(
+                      1,
+                      Math.min(365, Number(event.target.value) || 1),
+                    ),
+                  }))
+                }
+                type="number"
+                value={settings.notification_retention_days}
+              />
+              <span className="mt-1.5 block text-[10px] font-medium text-muted">
+                Días antes de que las notificaciones antiguas se eliminen automáticamente (por defecto 30).
               </span>
             </label>
           </div>

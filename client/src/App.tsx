@@ -10,6 +10,7 @@ import { HomeProvider } from './features/home/HomeContext'
 import { CollectionPage } from './features/collection/CollectionPage'
 import { MarketPage } from './features/market/MarketPage'
 import { MinigamesPage } from './features/minigames/MinigamesPage'
+import { NotificationsProvider } from './features/notifications/NotificationsProvider'
 import { PreferencesProvider } from './features/profile/PreferencesProvider'
 import { ProfilePage } from './features/profile/ProfilePage'
 import { PreferencesPage } from './features/profile/PreferencesPage'
@@ -155,7 +156,9 @@ function App() {
         <AuthProvider>
           <PreferencesProvider>
             <HomeProvider>
-              <AppRoutes />
+              <NotificationsProvider>
+                <AppRoutes />
+              </NotificationsProvider>
             </HomeProvider>
           </PreferencesProvider>
         </AuthProvider>

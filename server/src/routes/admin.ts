@@ -233,6 +233,7 @@ const economySettingsSchema = z.object({
   drop_max_pending: z.number().int().min(1).max(100),
   daily_gift_tickets: z.number().int().min(1).max(1000),
   pull_history_retention_days: z.number().int().min(1).max(365).default(30),
+  notification_retention_days: z.number().int().min(1).max(365).default(30),
 })
 
 const minigameConfigPatchSchema = z
@@ -895,7 +896,7 @@ adminRouter.post('/users/:userId/cards', async (request, response) => {
 adminRouter.get('/economy', async (_request, response) => {
   const { data, error } = await supabaseAdmin
     .from('economy_settings')
-    .select('drop_daily_limit, drop_interval_minutes, drop_max_pending, daily_gift_tickets, pull_history_retention_days, updated_at')
+    .select('drop_daily_limit, drop_interval_minutes, drop_max_pending, daily_gift_tickets, pull_history_retention_days, notification_retention_days, updated_at')
     .eq('id', 1)
     .maybeSingle()
 
@@ -912,6 +913,7 @@ adminRouter.get('/economy', async (_request, response) => {
       drop_max_pending: 3,
       daily_gift_tickets: 10,
       pull_history_retention_days: 30,
+      notification_retention_days: 30,
       updated_at: new Date().toISOString(),
     },
   })
@@ -927,7 +929,7 @@ adminRouter.put('/economy', async (request, response) => {
   const { data, error } = await supabaseAdmin
     .from('economy_settings')
     .upsert({ id: 1, ...parsed.data, updated_at: new Date().toISOString() }, { onConflict: 'id' })
-    .select('drop_daily_limit, drop_interval_minutes, drop_max_pending, daily_gift_tickets, pull_history_retention_days, updated_at')
+    .select('drop_daily_limit, drop_interval_minutes, drop_max_pending, daily_gift_tickets, pull_history_retention_days, notification_retention_days, updated_at')
     .single()
 
   if (error) {
