@@ -156,7 +156,7 @@ profileRouter.get('/users/:id/summary', requireUser, async (c) => {
   const viewerId = c.get('auth').id
   const targetId = parsed.data
 
-  const [profile, isFriend] = await Promise.all([
+  const [profile, isFriend, friendsCountResult] = await Promise.all([
     supabaseAdmin
       .from('profiles')
       .select('id, handle, display_name, about_me, avatar_url, banner_url, top_card_id, profile_privacy, created_at')
@@ -167,6 +167,11 @@ profileRouter.get('/users/:id/summary', requireUser, async (c) => {
       .select('id', { count: 'exact', head: true })
       .eq('status', 'accepted')
       .or(`and(user_low.eq.${viewerId},user_high.eq.${targetId}),and(user_low.eq.${targetId},user_high.eq.${viewerId})`),
+    supabaseAdmin
+      .from('friendships')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'accepted')
+      .or(`user_low.eq.${targetId},user_high.eq.${targetId}`),
   ])
 
   if (profile.error) {
@@ -189,6 +194,7 @@ profileRouter.get('/users/:id/summary', requireUser, async (c) => {
     avatar_url: p.avatar_url,
     banner_url: p.banner_url,
     profile_privacy: p.profile_privacy,
+    friends_count: friendsCountResult.count ?? 0,
   }
 
   if (canView) {

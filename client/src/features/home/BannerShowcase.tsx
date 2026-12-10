@@ -22,6 +22,8 @@ type BannerPull = {
   card_name: string
   card_rarity: string
   card_image_url: string | null
+  is_duplicate?: boolean
+  ticket_bonus?: number
 }
 
 const rarityLabels: Record<string, string> = {
@@ -77,7 +79,7 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
   const [poolLoading, setPoolLoading] = useState(false)
   const [pulling, setPulling] = useState<1 | 10 | null>(null)
   const [reveal, setReveal] = useState<
-    null | { count: 1 | 10; pulls: BannerPull[]; onClose: () => void }
+    null | { count: 1 | 10; pulls: BannerPull[]; bonusTickets: number; ticketsAfter: number; onClose: () => void }
   >(null)
 
   const togglePool = async () => {
@@ -108,8 +110,10 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
     if (!session?.access_token) return
     setPulling(count)
     let pulls: BannerPull[] = []
+    let bonusTickets = 0
+    let ticketsAfter = 0
     try {
-      const result = await apiRequest<{ pulls: BannerPull[]; pull: BannerPull | null }>(
+      const result = await apiRequest<{ pulls: BannerPull[]; pull: BannerPull | null; bonusTickets: number; ticketsAfter: number; pityState: any }>(
         `/api/banners/${encodeURIComponent(banner.slug)}/pull`,
         session.access_token,
         {
@@ -118,6 +122,8 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
         },
       )
       pulls = result.pulls ?? []
+      bonusTickets = result.bonusTickets ?? 0
+      ticketsAfter = result.ticketsAfter ?? 0
       if (pulls.length === 0) {
         showToast('La tirada no devolvió cartas.')
       }
@@ -128,7 +134,7 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
     } finally {
       setPulling(null)
       if (pulls.length > 0) {
-        setReveal({ count, pulls, onClose: () => setReveal(null) })
+        setReveal({ count, pulls, bonusTickets, ticketsAfter, onClose: () => setReveal(null) })
       }
     }
   }
@@ -329,18 +335,20 @@ export function BannerShowcase({ banner }: { banner: HomeBanner }) {
         </div>
       )}
     </article>
-    {reveal && (
-      <CardRevealOverlay
-        canRepeat={canPull(reveal.count)}
-        count={reveal.count}
-        onClose={reveal.onClose}
-        onRepeat={() => {
-          setReveal(null)
-          void pull(reveal.count)
-        }}
-        pulls={reveal.pulls}
-      />
-    )}
+      {reveal && (
+        <CardRevealOverlay
+          bonusTickets={reveal.bonusTickets}
+          canRepeat={canPull(reveal.count)}
+          count={reveal.count}
+          onClose={reveal.onClose}
+          onRepeat={() => {
+            setReveal(null)
+            void pull(reveal.count)
+          }}
+          pulls={reveal.pulls}
+          ticketsAfter={reveal.ticketsAfter}
+        />
+      )}
     </>
   )
 }

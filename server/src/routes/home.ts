@@ -392,47 +392,77 @@ homeRouter.post('/quests/:id/claim', requireUser, async (request, response) => {
 })
 
 homeRouter.post('/banners/:slug/pull', requireUser, async (request, response) => {
-  const slug = slugSchema.safeParse(request.params.slug)
-  const body = pullRequestSchema.safeParse(request.body ?? {})
-  if (!slug.success || !body.success) {
-    response.status(400).json({ error: 'Invalid banner pull request.' })
-    return
-  }
+  try {
+    const slug = slugSchema.safeParse(request.params.slug)
+    const body = pullRequestSchema.safeParse(request.body ?? {})
+    if (!slug.success || !body.success) {
+      response.status(400).json({ error: 'Invalid banner pull request.' })
+      return
+    }
 
-  const userId: string = response.locals.userId
-  const { data, error } = await supabaseAdmin.rpc('pull_banner_batch', {
-    p_user_id: userId,
-    p_banner_slug: slug.data,
-    p_count: body.data.count,
-  })
-  if (error) {
-    respondWithRpcError(response, 'Banner pull', error)
-    return
+    const userId: string = response.locals.userId
+    const { data, error } = await supabaseAdmin.rpc('pull_banner_batch', {
+      p_user_id: userId,
+      p_banner_slug: slug.data,
+      p_count: body.data.count,
+    })
+    if (error) {
+      console.error('Banner pull RPC failed:', {
+        operation: 'Banner pull',
+        userId,
+        bannerSlug: slug.data,
+        count: body.data.count,
+        errorCode: error.code,
+        errorMessage: error.message,
+        errorDetails: error.details,
+        errorHint: error.hint,
+      })
+      respondWithRpcError(response, 'Banner pull', error)
+      return
+    }
+    const pulls = (data ?? []) as Array<{
+      pull_id: string
+      inventory_id: string
+      card_id: string
+      card_name: string
+      card_rarity: string
+      card_image_url: string | null
+      pity_triggered?: string | null
+      sr_counter?: number
+      ssr_counter?: number
+      ur_counter?: number
+      is_duplicate?: boolean
+      ticket_bonus?: number
+    }>
+    const lastPull = pulls.at(-1)
+    const bonusTickets = pulls.reduce((sum, p) => sum + Number(p.ticket_bonus ?? 0), 0)
+    const walletResult = await supabaseAdmin
+      .from('wallets')
+      .select('tickets')
+      .eq('user_id', userId)
+      .maybeSingle()
+    const ticketsAfter = walletResult?.data?.tickets ?? 0
+    response.status(201).json({
+      pulls,
+      pull: pulls[0] ?? null,
+      bonusTickets,
+      ticketsAfter,
+      pityState: lastPull
+        ? {
+            srCounter: Number(lastPull.sr_counter ?? 0),
+            ssrCounter: Number(lastPull.ssr_counter ?? 0),
+            urCounter: Number(lastPull.ur_counter ?? 0),
+          }
+        : null,
+    })
+  } catch (err) {
+    console.error('Banner pull handler threw:', {
+      operation: 'Banner pull',
+      error: err instanceof Error ? err.message : String(err),
+      stack: err instanceof Error ? err.stack : undefined,
+    })
+    response.status(500).json({ error: 'The operation could not be completed.' })
   }
-  const pulls = (data ?? []) as Array<{
-    pull_id: string
-    inventory_id: string
-    card_id: string
-    card_name: string
-    card_rarity: string
-    card_image_url: string | null
-    pity_triggered?: string | null
-    sr_counter?: number
-    ssr_counter?: number
-    ur_counter?: number
-  }>
-  const lastPull = pulls.at(-1)
-  response.status(201).json({
-    pulls,
-    pull: pulls[0] ?? null,
-    pityState: lastPull
-      ? {
-          srCounter: Number(lastPull.sr_counter ?? 0),
-          ssrCounter: Number(lastPull.ssr_counter ?? 0),
-          urCounter: Number(lastPull.ur_counter ?? 0),
-        }
-      : null,
-  })
 })
 
 homeRouter.get('/pulls/history', requireUser, async (_request, response) => {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 import { CalendarDays, ImagePlus, Link2, LoaderCircle, Pencil, Save, Upload, UserRound, X } from 'lucide-react'
 import { useAuth } from '../../auth/useAuth'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
+import { CardSelectionModal } from '../../components/CardSelectionModal'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
 
@@ -87,6 +88,7 @@ export function ProfilePage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [imageEditorOpen, setImageEditorOpen] = useState(false)
+  const [topCardModalOpen, setTopCardModalOpen] = useState(false)
   const [imageTarget, setImageTarget] = useState<ProfileImageTarget>('avatar')
   const [imageSource, setImageSource] = useState<ProfileImageSource>('url')
   const [imageUrl, setImageUrl] = useState('')
@@ -300,6 +302,11 @@ export function ProfilePage() {
     }
   }
 
+  const selectTopCard = useCallback((card: { id: string; inventoryId: string }) => {
+    setForm((current) => ({ ...current, top_card_id: card.id }))
+    setTopCardModalOpen(false)
+  }, [])
+
   if (loading && !data) {
     return (
       <div className="flex min-h-[50vh] items-center justify-center gap-2 text-xs font-black uppercase tracking-wider text-muted">
@@ -432,18 +439,32 @@ export function ProfilePage() {
           </label>
           <label className="text-[10px] font-black uppercase tracking-wider text-muted">
             Carta fijada
-            <select
-              className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
-              onChange={(event) => setForm((current) => ({ ...current, top_card_id: event.target.value }))}
-              value={form.top_card_id}
+            <button
+              className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-left text-white disabled:opacity-50 text-left"
+              disabled={!data}
+              onClick={() => {
+                if (!data) return
+                setTopCardModalOpen(true)
+              }}
+              type="button"
             >
-              <option value="">Sin carta fijada</option>
-              {data.selectableCards.map((card) => (
-                <option key={card.inventoryId} value={card.id}>
-                  {card.name} · {card.series_name} · {card.rarity}
-                </option>
-              ))}
-            </select>
+              {form.top_card_id ? (
+                <span className="truncate inline-block max-w-[200px]">
+                  {data.selectableCards.find((c) => c.id === form.top_card_id)?.name ?? 'Carta elegida'}
+                </span>
+              ) : (
+                'Elegir carta destacada'
+              )}
+            </button>
+            {form.top_card_id && (
+              <button
+                className="mt-2 min-h-8 shrink-0 border-2 border-black bg-[#0b0d13] px-2 text-[9px] font-black uppercase text-rose-200"
+                onClick={() => setForm((current) => ({ ...current, top_card_id: '' }))}
+                type="button"
+              >
+                Quitar
+              </button>
+            )}
           </label>
           <label className="text-[10px] font-black uppercase tracking-wider text-muted">
             Privacidad del perfil
@@ -680,6 +701,23 @@ export function ProfilePage() {
           </section>
         </div>
       )}
+    
+    {data && (
+      <CardSelectionModal
+        token={token}
+        open={topCardModalOpen}
+        onClose={() => setTopCardModalOpen(false)}
+        onSelect={selectTopCard}
+        onClear={() => setForm((current) => ({ ...current, top_card_id: '' }))}
+        eligibleCards={data.selectableCards.map((card) => ({
+          ...card,
+          userCardId: card.inventoryId,
+          is_untradeable: false,
+        }))}
+        clearable
+        title="Carta destacada"
+      />
+    )}
     </div>
   )
 }

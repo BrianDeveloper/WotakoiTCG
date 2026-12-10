@@ -14,10 +14,12 @@ type CardSelectionModalProps = {
   open: boolean
   onClose: () => void
   onSelect: (card: InventoryCard) => void
+  onClear?: () => void
   eligibleCards: InventoryCard[]
   excludeCardIds?: string[]
   untradeableAllowed?: boolean
   title?: string
+  clearable?: boolean
 }
 
 export function CardSelectionModal({
@@ -25,10 +27,12 @@ export function CardSelectionModal({
   open,
   onClose,
   onSelect,
+  onClear,
   eligibleCards: allEligibleCards,
   excludeCardIds = [],
   untradeableAllowed = false,
   title = 'Seleccionar carta',
+  clearable = false,
 }: CardSelectionModalProps) {
   const [query, setQuery] = useState('')
   const [rarityFilter, setRarityFilter] = useState<CardRarity | 'all'>('all')
@@ -244,6 +248,18 @@ export function CardSelectionModal({
         </div>
 
         <footer className="border-t-2 border-black px-4 py-3 sm:px-5 flex justify-end gap-2">
+          {clearable && selectedCard && (
+            <button
+              className="min-h-10 rounded-xl border-2 border-black bg-[#0b0d13] px-4 text-xs font-black uppercase text-rose-200"
+              onClick={() => {
+                onClear?.()
+                onClose()
+              }}
+              type="button"
+            >
+              Ninguna
+            </button>
+          )}
           <button
             className="min-h-10 rounded-xl border-2 border-black bg-[#0b0d13] px-4 text-xs font-black uppercase text-muted"
             onClick={onClose}

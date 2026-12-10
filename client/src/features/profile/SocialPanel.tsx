@@ -69,6 +69,7 @@ type ProfileSummary = {
   collection_count: number | null
   collection_by_rarity: Record<string, number> | null
   top_card: TradingCardData | null
+  friends_count: number | null
 }
 
 const rarityNames: Record<CardRarity, string> = {
@@ -111,6 +112,8 @@ function ProfileSummaryModal({
     if (event.key === 'Escape') onClose()
   }
 
+  const registeredDate = summary?.created_at ? new Date(summary.created_at).toLocaleDateString('es-ES') : ''
+
   if (!open) return null
 
   return (
@@ -125,97 +128,130 @@ function ProfileSummaryModal({
       aria-labelledby="profile-summary-modal-title"
     >
       <section
-        className="my-auto w-full max-w-md overflow-hidden rounded-2xl border-2 border-black bg-panel shadow-[0_8px_0_#000]"
+        className="my-auto w-full max-w-3xl overflow-hidden rounded-2xl border-2 border-black bg-panel shadow-[0_8px_0_#000]"
       >
-        <header className="flex items-center justify-between gap-3 border-b-2 border-black px-4 py-3 sm:px-5">
-          <div>
-            <p className="text-[9px] font-black uppercase tracking-[0.2em] text-violet-200">Resumen de perfil</p>
-            <h2 className="mt-1 font-display text-xl font-black uppercase" id="profile-summary-modal-title">
-              {summary?.display_name}
-            </h2>
-          </div>
+        <header className="relative h-48 overflow-hidden border-b-2 border-black bg-[#0b0d13]">
+          {summary?.banner_url ? (
+            <img
+              alt={`Banner de ${summary.display_name}`}
+              className="absolute inset-0 h-full w-full object-cover"
+              src={summary.banner_url}
+            />
+          ) : (
+            <div className="absolute inset-0 h-full w-full bg-gradient-to-b from-[#0b0d13]/90 via-[#0b0d13]/60 to-transparent" />
+          )}
           <button
             aria-label="Cerrar resumen"
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-black bg-[#0b0d13] text-muted hover:text-white"
+            className="absolute right-4 top-4 z-10 grid h-10 w-10 place-items-center rounded-full border-2 border-black bg-[#0b0d13]/90 text-muted hover:text-white"
             onClick={onClose}
             type="button"
           >
-            <X aria-hidden="true" className="h-4 w-4" />
+            <X aria-hidden="true" className="h-5 w-5" />
           </button>
+          <div className="absolute -bottom-10 left-4 z-20 flex items-end gap-3 pb-2">
+            <div className="shrink-0 relative">
+              {summary?.avatar_url ? (
+                <img
+                  alt={`Avatar de ${summary.display_name}`}
+                  className="h-28 w-28 shrink-0 rounded-full border-6 border-black bg-panel object-cover"
+                  src={summary.avatar_url}
+                />
+              ) : (
+                <span className="grid h-28 w-28 shrink-0 place-items-center rounded-full border-6 border-black bg-violet-300 text-ink">
+                  <UserPlus aria-hidden="true" className="h-12 w-12" />
+                </span>
+              )}
+            </div>
+          </div>
         </header>
 
-        <div className="p-4 sm:p-5">
-          {loading && (
-            <div className="flex items-center justify-center py-10 text-xs font-black uppercase tracking-wider text-muted">
-              <LoaderCircle aria-hidden="true" className="h-5 w-5 animate-spin text-violet-200" />
-              Cargando perfil...
+        <div className="relative -mt-12 px-4 sm:px-6 pt-12 pb-4">
+          <div className="flex items-start gap-4">
+            <div className="flex-1 min-w-0">
+              <h2 className="font-display text-2xl font-black uppercase tracking-tight text-white sm:text-3xl">
+                {summary?.display_name}
+              </h2>
+              <p className="mt-1 truncate text-xs font-bold text-muted">
+                @{summary?.handle}
+              </p>
+              <p className="mt-1 inline-flex items-center gap-1 text-[9px] text-muted">
+                <span
+                  className="rounded border border-black px-1.5 py-0.5 text-[8px] font-bold"
+                  className={summary?.profile_privacy === 'private' ? 'bg-rose-900 text-rose-200 border-rose-500' : summary?.profile_privacy === 'friends_only' ? 'bg-amber-900 text-amber-200 border-amber-500' : 'bg-emerald-900 text-emerald-200 border-emerald-500'}
+                >
+                  {privacyLabels[summary?.profile_privacy ?? 'public']}
+                </span>
+              </p>
+              {canView && summary?.about_me && (
+                <p className="mt-2 text-xs leading-5 text-muted">{summary.about_me}</p>
+              )}
+              {!canView && (
+                <p className="mt-2 text-xs text-muted">
+                  Este perfil es privado y no comparte su colección.
+                </p>
+              )}
             </div>
-          )}
-          {!loading && summary && (
-            <>
-              <div className="flex items-start gap-4">
-                <div className="shrink-0">
-                  {summary?.avatar_url ? (
-                    <img
-                      alt={`Avatar de ${summary.display_name}`}
-                      className="h-24 w-24 shrink-0 rounded-full border-4 border-black bg-panel object-cover"
-                      src={summary.avatar_url}
-                    />
-                  ) : (
-                    <span className="grid h-24 w-24 shrink-0 place-items-center rounded-full border-4 border-black bg-violet-300 text-ink">
-                      <UserPlus aria-hidden="true" className="h-10 w-10" />
-                    </span>
-                  )}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="truncate text-xs font-bold text-muted">@{summary?.handle}</p>
-                  <p className="mt-1 text-[9px] text-muted">
-                    {privacyLabels[summary?.profile_privacy ?? 'public']}
-                  </p>
-                  {canView && summary?.about_me && (
-                    <p className="mt-2 text-xs leading-5 text-muted">{summary.about_me}</p>
-                  )}
-                  {!canView && (
-                    <p className="mt-2 text-xs text-muted">
-                      Este perfil es privado y no comparte su colección.
-                    </p>
-                  )}
-                </div>
-              </div>
+          </div>
 
-              {summary?.banner_url && (
-                <div className="mt-4 overflow-hidden rounded-xl border-2 border-black bg-[#121622]">
-                  <img
-                    alt={`Banner de ${summary.display_name}`}
-                    className="h-16 w-full object-cover"
-                    src={summary.banner_url}
-                  />
-                </div>
-              )}
+          <div className="mt-4 border-t-2 border-black pt-3 flex items-center justify-between gap-4 text-xs text-muted sm:text-sm">
+            <div className="flex flex-col gap-0.5">
+              <span className="font-black uppercase tracking-wider">Desde</span>
+              <span className="text-white">{registeredDate}</span>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <span className="font-black uppercase tracking-wider">Amigos</span>
+              <span className="text-white tabular-nums">{summary?.friends_count ?? 0}</span>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <span className="font-black uppercase tracking-wider">Colección</span>
+              <span className="text-white tabular-nums">{summary?.collection_count ?? 0}</span>
+            </div>
+          </div>
 
-              {canView && (
-                <div className="mt-5 border-t-2 border-black pt-4">
-                  <p className="text-[9px] font-black uppercase tracking-wider text-muted">
-                    Colección · {summary.collection_count} cartas
-                  </p>
-                  <div className="mt-3 grid gap-2">
-                    {rarityOptions.map((option) => (
-                      <div className="flex items-center justify-between rounded-xl border-2 border-black bg-[#0e1119] px-3 py-2" key={option.value}>
-                        <span className="text-xs font-bold text-muted">{option.label}</span>
-                        <span className="text-sm font-black tabular-nums">
-                          {summary.collection_by_rarity?.[option.value] ?? 0}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  {summary.top_card && (
-                    <div className="mt-4 flex justify-center">
-                      <TradingCard card={summary.top_card} compact />
+          {canView && summary && (
+            <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <section className="rounded-xl border-2 border-black bg-[#0e1119] p-3 shadow-[0_3px_0_#000]">
+                <p className="text-[9px] font-black uppercase tracking-wider text-muted mb-2">
+                  Bio
+                </p>
+                <p className="text-xs leading-5 text-white/80">
+                  {summary.about_me || 'Sin biografía.'}
+                </p>
+              </section>
+
+              <section className="rounded-xl border-2 border-black bg-[#0e1119] p-3 shadow-[0_3px_0_#000]">
+                <p className="text-[9px] font-black uppercase tracking-wider text-muted mb-2">
+                  Colección por rareza
+                </p>
+                <div className="grid gap-1">
+                  {rarityOptions.map((option) => (
+                    <div className="flex items-center justify-between rounded border-2 border-black bg-[#0b0d13] px-2 py-1" key={option.value}>
+                      <span className="text-[9px] font-bold text-muted">{option.label}</span>
+                      <span className="text-xs font-black tabular-nums text-white">
+                        {summary.collection_by_rarity?.[option.value] ?? 0}
+                      </span>
                     </div>
-                  )}
+                  ))}
                 </div>
-              )}
-            </>
+              </section>
+
+              <section className="rounded-xl border-2 border-black bg-[#0e1119] p-3 shadow-[0_3px_0_#000]">
+                <p className="text-[9px] font-black uppercase tracking-wider text-muted mb-2">
+                  Top Card
+                </p>
+                {summary.top_card ? (
+                  <div className="flex items-center gap-2">
+                    <TradingCard card={summary.top_card} compact className="w-20" />
+                    <div className="flex-1 min-w-0">
+                      <p className="truncate text-xs font-bold text-white">{summary.top_card.name}</p>
+                      <p className="truncate text-[9px] text-muted">{summary.top_card.series_name}</p>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted">Sin carta destacada.</p>
+                )}
+              </section>
+            </div>
           )}
         </div>
 
