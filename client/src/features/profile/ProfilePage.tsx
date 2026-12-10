@@ -13,7 +13,16 @@ type ProfileData = {
   avatar_url: string | null
   banner_url: string | null
   top_card_id: string | null
+  profile_privacy: string
   created_at: string
+}
+
+type ProfileForm = {
+  handle: string
+  display_name: string
+  about_me: string
+  top_card_id: string
+  profile_privacy: string
 }
 
 type SelectableCard = TradingCardData & { inventoryId: string }
@@ -27,12 +36,6 @@ type ProfileResponse = {
   }
   topCard: SelectableCard | null
   selectableCards: SelectableCard[]
-}
-
-type ProfileForm = {
-  display_name: string
-  about_me: string
-  top_card_id: string
 }
 
 type ProfileImageTarget = 'avatar' | 'banner'
@@ -75,9 +78,11 @@ export function ProfilePage() {
   const token = session?.access_token ?? ''
   const [data, setData] = useState<ProfileResponse | null>(null)
   const [form, setForm] = useState<ProfileForm>({
+    handle: '',
     display_name: '',
     about_me: '',
     top_card_id: '',
+    profile_privacy: 'public',
   })
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -107,9 +112,11 @@ export function ProfilePage() {
       const result = await apiRequest<ProfileResponse>('/api/profile/me', token)
       setData(result)
       setForm({
+        handle: result.profile.handle,
         display_name: result.profile.display_name,
         about_me: result.profile.about_me,
         top_card_id: result.profile.top_card_id ?? '',
+        profile_privacy: result.profile.profile_privacy,
       })
     } catch (loadError) {
       console.error('Unable to load profile.', loadError)
@@ -188,9 +195,11 @@ export function ProfilePage() {
       const response = await apiRequest<{ profile: ProfileData }>('/api/profile/me', token, {
         method: 'PATCH',
         body: JSON.stringify({
+          handle: form.handle,
           display_name: form.display_name,
           about_me: form.about_me,
           top_card_id: form.top_card_id || null,
+          profile_privacy: form.profile_privacy,
         }),
       })
       setData((current) => current
@@ -395,6 +404,23 @@ export function ProfilePage() {
             />
           </label>
           <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+            @handle (público)
+            <input
+              className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
+              maxLength={24}
+              onChange={(event) => {
+                const value = event.target.value
+                  .toLowerCase()
+                  .replace(/\s+/g, '')
+                  .replace(/[^a-z0-9_.]/g, '')
+                setForm((current) => ({ ...current, handle: value }))
+              }}
+              placeholder="@usuario"
+              required
+              value={form.handle}
+            />
+          </label>
+          <label className="text-[10px] font-black uppercase tracking-wider text-muted">
             About me
             <textarea
               className="mt-2 min-h-28 w-full resize-y border-2 border-black bg-[#0b0d13] px-3 py-2 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
@@ -418,6 +444,21 @@ export function ProfilePage() {
                 </option>
               ))}
             </select>
+          </label>
+          <label className="text-[10px] font-black uppercase tracking-wider text-muted">
+            Privacidad del perfil
+            <select
+              className="mt-2 min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
+              onChange={(event) => setForm((current) => ({ ...current, profile_privacy: event.target.value }))}
+              value={form.profile_privacy}
+            >
+              <option value="public">Público</option>
+              <option value="friends_only">Solo amigos</option>
+              <option value="private">Privado</option>
+            </select>
+            <p className="mt-1 text-[9px] text-muted">
+              ¿Quién puede ver tu biografía, colección y estadísticas del perfil.
+            </p>
           </label>
           <button
             className="inline-flex min-h-11 items-center justify-center gap-2 border-2 border-black bg-emerald-200 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000] disabled:opacity-50"

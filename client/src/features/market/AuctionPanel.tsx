@@ -5,6 +5,7 @@ import { TradingCard, type TradingCardData } from '../../components/cards/Tradin
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
 import { useHomeData } from '../home/useHomeData'
+import { CardSelectionModal } from '../../components/CardSelectionModal'
 
 type Auction = {
   id: string
@@ -44,6 +45,7 @@ export function AuctionPanel({ standalone = false }: { standalone?: boolean }) {
   const [buyoutPrice, setBuyoutPrice] = useState('')
   const [duration, setDuration] = useState(86400)
   const [selectedCardId, setSelectedCardId] = useState('')
+  const [auctionModalOpen, setAuctionModalOpen] = useState(false)
   const [bidAmounts, setBidAmounts] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState(false)
@@ -178,18 +180,24 @@ export function AuctionPanel({ standalone = false }: { standalone?: boolean }) {
         <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <label className="xl:col-span-2">
             <span className="sr-only">Carta para subastar</span>
-            <select
-              className="min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-white outline-none focus:border-violet-300"
-              onChange={(event) => setSelectedCardId(event.target.value)}
-              value={selectedCardId}
+            <button
+              className="min-h-11 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-left text-white disabled:opacity-50 text-left"
+              disabled={eligibleInventory.length === 0}
+              onClick={() => {
+                if (eligibleInventory.length === 0) return
+                setAuctionModalOpen(true)
+              }}
+              type="button"
             >
-              <option value="">Elige una carta elegible</option>
-              {eligibleInventory.map((card) => (
-                <option key={card.userCardId} value={card.userCardId}>
-                  {card.name} · {card.series_name} · {card.rarity}
-                </option>
-              ))}
-            </select>
+              {selectedCardId ? (
+                <span className="truncate inline-block max-w-[220px]">
+                  {eligibleInventory.find((c) => c.userCardId === selectedCardId)?.name ?? 'Carta elegida'}
+                  · {eligibleInventory.find((c) => c.userCardId === selectedCardId)?.series_name}
+                </span>
+              ) : (
+                'Elige una carta elegible'
+              )}
+            </button>
           </label>
           <label>
             <span className="sr-only">Precio inicial en monedas</span>
@@ -318,6 +326,25 @@ export function AuctionPanel({ standalone = false }: { standalone?: boolean }) {
             )
           })}
         </div>
+      )}
+
+      {auctionModalOpen && (
+        <CardSelectionModal
+          token={token}
+          open={auctionModalOpen}
+          onClose={() => setAuctionModalOpen(false)}
+          onSelect={(card) => {
+            setSelectedCardId(card.userCardId)
+            setAuctionModalOpen(false)
+          }}
+          eligibleCards={eligibleInventory.map((card) => ({
+            ...card,
+            userCardId: card.userCardId,
+          }))}
+          excludeCardIds={[selectedCardId]}
+          untradeableAllowed={false}
+          title="Subastar carta"
+        />
       )}
     </section>
   )

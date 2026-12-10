@@ -8,13 +8,17 @@ const httpsUrlSchema = z
   .url()
   .refine((value) => /^https:\/\//i.test(value), 'Image URLs must use HTTPS.')
 
+const handleSchema = z.string().trim().toLowerCase().regex(/^[a-z0-9_.]{3,24}$/, 'El @handle debe tener 3-24 caracteres: minúsculas, números, puntos y guiones bajos.')
+
 const profilePatchSchema = z
   .object({
+    handle: handleSchema.optional(),
     display_name: z.string().trim().min(1).max(48).optional(),
     about_me: z.string().max(500).optional(),
     avatar_url: httpsUrlSchema.nullable().optional(),
     banner_url: httpsUrlSchema.nullable().optional(),
     top_card_id: z.string().uuid().nullable().optional(),
+    profile_privacy: z.enum(['public', 'friends_only', 'private']).optional(),
   })
   .refine((value) => Object.keys(value).length > 0, 'At least one profile field is required.')
 
@@ -26,7 +30,7 @@ profileRouter.get('/profile/me', async (c) => {
   const [profile, collection, friendships] = await Promise.all([
     supabaseAdmin
       .from('profiles')
-      .select('id, handle, display_name, about_me, avatar_url, banner_url, top_card_id, created_at')
+      .select('id, handle, display_name, about_me, avatar_url, banner_url, top_card_id, profile_privacy, created_at')
       .eq('id', userId)
       .maybeSingle(),
     supabaseAdmin
@@ -110,11 +114,27 @@ profileRouter.patch('/profile/me', async (c) => {
     }
   }
 
+  if (parsed.data.handle) {
+    const { data: existingHandle, error: handleError } = await supabaseAdmin
+      .from('profiles')
+      .select('id')
+      .eq('handle', parsed.data.handle)
+      .neq('id', userId)
+      .maybeSingle()
+    if (handleError) {
+      console.error('Unable to verify handle uniqueness.', handleError)
+      return c.json({ error: 'Unable to verify handle availability.' }, 500)
+    }
+    if (existingHandle) {
+      return c.json({ error: 'Ese @handle ya está en uso. Elige otro.' }, 409)
+    }
+  }
+
   const { data, error } = await supabaseAdmin
     .from('profiles')
     .update(parsed.data)
     .eq('id', userId)
-    .select('id, handle, display_name, about_me, avatar_url, banner_url, top_card_id, created_at')
+    .select('id, handle, display_name, about_me, avatar_url, banner_url, top_card_id, profile_privacy, created_at')
     .maybeSingle()
   if (error) {
     console.error('Unable to update user profile.', error)
@@ -124,4 +144,100 @@ profileRouter.patch('/profile/me', async (c) => {
     return c.json({ error: 'Profile not found.' }, 404)
   }
   return c.json({ profile: data })
+})
+
+profileRouter.get('/users/:id/summary', requireUser, async (c) => {
+  const userIdSchema = z.string().uuid()
+  const parsed = userIdSchema.safeParse(c.req.param('id'))
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid user ID.' }, 400)
+  }
+
+  const viewerId = c.get('auth').id
+  const targetId = parsed.data
+
+  const [profile, isFriend] = await Promise.all([
+    supabaseAdmin
+      .from('profiles')
+      .select('id, handle, display_name, about_me, avatar_url, banner_url, top_card_id, profile_privacy, created_at')
+      .eq('id', targetId)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('friendships')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'accepted')
+      .or(`and(user_low.eq.${viewerId},user_high.eq.${targetId}),and(user_low.eq.${targetId},user_high.eq.${viewerId})`),
+  ])
+
+  if (profile.error) {
+    console.error('Unable to load user summary.', profile.error)
+    return c.json({ error: 'Unable to load user profile.' }, 500)
+  }
+  if (!profile.data) {
+    return c.json({ error: 'Profile not found.' }, 404)
+  }
+
+  const p = profile.data
+  const privacy = p.profile_privacy ?? 'public'
+  const isOwner = viewerId === targetId
+  const canView = isOwner || privacy === 'public' || (privacy === 'friends_only' && Boolean(isFriend.count))
+
+  const summary: Record<string, unknown> = {
+    id: p.id,
+    handle: p.handle,
+    display_name: p.display_name,
+    avatar_url: p.avatar_url,
+    banner_url: p.banner_url,
+    profile_privacy: p.profile_privacy,
+  }
+
+  if (canView) {
+    summary['about_me'] = p.about_me
+    summary['top_card_id'] = p.top_card_id
+    summary['created_at'] = p.created_at
+
+    const [collection, topCard] = await Promise.all([
+      supabaseAdmin
+        .from('user_cards')
+        .select('card:cards(id, name, series_name, rarity, image_url)')
+        .eq('user_id', targetId)
+        .order('acquired_at', { ascending: false })
+        .limit(1000),
+      p.top_card_id
+        ? supabaseAdmin
+            .from('user_cards')
+            .select('card:cards(id, name, series_name, rarity, image_url)')
+            .eq('user_id', targetId)
+            .eq('card_id', p.top_card_id)
+            .limit(1)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ])
+
+    if (!collection.error) {
+      const cards = (collection.data ?? [])
+        .map((row) => (Array.isArray(row.card) ? row.card[0] : row.card))
+        .filter(Boolean)
+      const collectionByRarity = cards.reduce<Record<string, number>>((counts, card) => {
+        counts[card.rarity] = (counts[card.rarity] ?? 0) + 1
+        return counts
+      }, {})
+      summary['collection_count'] = cards.length
+      summary['collection_by_rarity'] = collectionByRarity
+    }
+
+    if (!topCard.error && topCard.data) {
+      const card = Array.isArray(topCard.data.card) ? topCard.data.card[0] : topCard.data.card
+      summary['top_card'] = card ?? null
+    }
+  } else {
+    summary['about_me'] = null
+    summary['top_card_id'] = null
+    summary['created_at'] = null
+    summary['collection_count'] = null
+    summary['collection_by_rarity'] = null
+    summary['top_card'] = null
+  }
+
+  return c.json({ profile: summary })
 })

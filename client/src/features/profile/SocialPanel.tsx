@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { LoaderCircle, Search, Send, UserPlus, Users, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, type FocusEvent, type FormEvent } from 'react'
+import { Gift, LoaderCircle, Search, Send, UserPlus, Users, X } from 'lucide-react'
 import type { CardRarity, TradingCardData } from '../../components/cards/TradingCard'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
+import { CardSelectionModal } from '../../components/CardSelectionModal'
 
 type SocialUser = {
   id: string
@@ -47,7 +48,7 @@ type GiftRecord = {
   card: TradingCardData | null
 }
 
-type FriendCard = TradingCardData & { userCardId: string }
+type OwnCard = TradingCardData & { inventoryId: string }
 
 type SocialData = {
   friendships: FriendRow[]
@@ -55,7 +56,20 @@ type SocialData = {
   gifts: GiftRecord[]
 }
 
-type OwnCard = TradingCardData & { inventoryId: string }
+type ProfileSummary = {
+  id: string
+  handle: string
+  display_name: string
+  avatar_url: string | null
+  banner_url: string | null
+  about_me: string | null
+  top_card_id: string | null
+  created_at: string | null
+  profile_privacy: string | null
+  collection_count: number | null
+  collection_by_rarity: Record<string, number> | null
+  top_card: TradingCardData | null
+}
 
 const rarityNames: Record<CardRarity, string> = {
   common: 'Común',
@@ -63,6 +77,161 @@ const rarityNames: Record<CardRarity, string> = {
   epic: 'Épica',
   legendary: 'Legendaria',
   mythic: 'Mítica',
+}
+
+const privacyLabels: Record<string, string> = {
+  public: 'Público',
+  friends_only: 'Solo amigos',
+  private: 'Privado',
+}
+
+type ProfileSummaryModalProps = {
+  open: boolean
+  onClose: () => void
+  summary: ProfileSummary | null
+  loading: boolean
+}
+
+function ProfileSummaryModal({
+  open,
+  onClose,
+  summary,
+  loading,
+}: ProfileSummaryModalProps) {
+  const canView = summary?.collection_count !== null
+  const rarityOptions: Array<{ value: CardRarity; label: string }> = [
+    { value: 'mythic', label: 'Mítica' },
+    { value: 'legendary', label: 'Legendaria' },
+    { value: 'epic', label: 'Épica' },
+    { value: 'rare', label: 'Rara' },
+    { value: 'common', label: 'Común' },
+  ]
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') onClose()
+  }
+
+  if (!open) return null
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] grid place-items-center overflow-y-auto bg-black/80 p-4 backdrop-blur-sm"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+      onKeyDown={handleKeyDown}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="profile-summary-modal-title"
+    >
+      <section
+        className="my-auto w-full max-w-md overflow-hidden rounded-2xl border-2 border-black bg-panel shadow-[0_8px_0_#000]"
+      >
+        <header className="flex items-center justify-between gap-3 border-b-2 border-black px-4 py-3 sm:px-5">
+          <div>
+            <p className="text-[9px] font-black uppercase tracking-[0.2em] text-violet-200">Resumen de perfil</p>
+            <h2 className="mt-1 font-display text-xl font-black uppercase" id="profile-summary-modal-title">
+              {summary?.display_name}
+            </h2>
+          </div>
+          <button
+            aria-label="Cerrar resumen"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-black bg-[#0b0d13] text-muted hover:text-white"
+            onClick={onClose}
+            type="button"
+          >
+            <X aria-hidden="true" className="h-4 w-4" />
+          </button>
+        </header>
+
+        <div className="p-4 sm:p-5">
+          {loading && (
+            <div className="flex items-center justify-center py-10 text-xs font-black uppercase tracking-wider text-muted">
+              <LoaderCircle aria-hidden="true" className="h-5 w-5 animate-spin text-violet-200" />
+              Cargando perfil...
+            </div>
+          )}
+          {!loading && summary && (
+            <>
+              <div className="flex items-start gap-4">
+                <div className="shrink-0">
+                  {summary?.avatar_url ? (
+                    <img
+                      alt={`Avatar de ${summary.display_name}`}
+                      className="h-24 w-24 shrink-0 rounded-full border-4 border-black bg-panel object-cover"
+                      src={summary.avatar_url}
+                    />
+                  ) : (
+                    <span className="grid h-24 w-24 shrink-0 place-items-center rounded-full border-4 border-black bg-violet-300 text-ink">
+                      <UserPlus aria-hidden="true" className="h-10 w-10" />
+                    </span>
+                  )}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="truncate text-xs font-bold text-muted">@{summary?.handle}</p>
+                  <p className="mt-1 text-[9px] text-muted">
+                    {privacyLabels[summary?.profile_privacy ?? 'public']}
+                  </p>
+                  {canView && summary?.about_me && (
+                    <p className="mt-2 text-xs leading-5 text-muted">{summary.about_me}</p>
+                  )}
+                  {!canView && (
+                    <p className="mt-2 text-xs text-muted">
+                      Este perfil es privado y no comparte su colección.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {summary?.banner_url && (
+                <div className="mt-4 overflow-hidden rounded-xl border-2 border-black bg-[#121622]">
+                  <img
+                    alt={`Banner de ${summary.display_name}`}
+                    className="h-16 w-full object-cover"
+                    src={summary.banner_url}
+                  />
+                </div>
+              )}
+
+              {canView && (
+                <div className="mt-5 border-t-2 border-black pt-4">
+                  <p className="text-[9px] font-black uppercase tracking-wider text-muted">
+                    Colección · {summary.collection_count} cartas
+                  </p>
+                  <div className="mt-3 grid gap-2">
+                    {rarityOptions.map((option) => (
+                      <div className="flex items-center justify-between rounded-xl border-2 border-black bg-[#0e1119] px-3 py-2" key={option.value}>
+                        <span className="text-xs font-bold text-muted">{option.label}</span>
+                        <span className="text-sm font-black tabular-nums">
+                          {summary.collection_by_rarity?.[option.value] ?? 0}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {summary.top_card && (
+                    <div className="mt-4 flex justify-center">
+                      <TradingCard card={summary.top_card} compact />
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        <footer className="border-t-2 border-black px-4 py-3 sm:px-5 flex justify-end">
+          <button
+            className="min-h-10 inline-flex items-center justify-center gap-2 rounded-xl border-2 border-black bg-violet-300 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000]"
+            onClick={onClose}
+            type="button"
+          >
+            <X aria-hidden="true" className="h-4 w-4" />
+            Cerrar
+          </button>
+        </footer>
+      </section>
+    </div>
+  )
 }
 
 export function SocialPanel({
@@ -83,14 +252,23 @@ export function SocialPanel({
   const [searchText, setSearchText] = useState('')
   const [searchResults, setSearchResults] = useState<SocialUser[]>([])
   const [searching, setSearching] = useState(false)
-  const [querying, setQuerying] = useState(false)
   const [selectedFriendId, setSelectedFriendId] = useState('')
-  const [friendCards, setFriendCards] = useState<FriendCard[]>([])
+  const [friendCards, setFriendCards] = useState<TradingCardData[]>([])
   const [offeredCardId, setOfferedCardId] = useState('')
   const [requestedCardId, setRequestedCardId] = useState('')
   const [giftCardId, setGiftCardId] = useState('')
   const [acting, setActing] = useState<string | null>(null)
   const [error, setError] = useState('')
+
+  // Profile summary modal
+  const [summaryOpen, setSummaryOpen] = useState(false)
+  const [summaryUser, setSummaryUser] = useState<SocialUser | null>(null)
+  const [summary, setSummary] = useState<ProfileSummary | null>(null)
+  const [loadingSummary, setLoadingSummary] = useState(false)
+
+  // Card selection modals
+  const [giftModalOpen, setGiftModalOpen] = useState(false)
+  const [tradeModalOpen, setTradeModalOpen] = useState(false)
 
   const loadSocial = useCallback(async () => {
     try {
@@ -112,7 +290,6 @@ export function SocialPanel({
   const outgoingRequests = data.friendships.filter((item) => item.status === 'pending' && !item.incoming && item.peer)
   const selectedFriend = friends.find((friend) => friend.peer?.id === selectedFriendId)?.peer ?? null
   const tradeableOwnCards = useMemo(() => ownCards.filter((card) => !card.is_untradeable), [ownCards])
-  const ownGiftCards = useMemo(() => ownCards.filter((card) => !card.is_untradeable), [ownCards])
 
   const searchUsers = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -186,20 +363,36 @@ export function SocialPanel({
     }
   }
 
+  const openProfileSummary = async (user: SocialUser) => {
+    setSummaryUser(user)
+    setSummary(null)
+    setLoadingSummary(true)
+    setSummaryOpen(true)
+    try {
+      const result = await apiRequest<{ profile: ProfileSummary }>(`/api/users/${user.id}/summary`, token)
+      setSummary(result.profile)
+    } catch (summaryError) {
+      console.error('Unable to load profile summary.', summaryError)
+      showToast(summaryError instanceof Error ? summaryError.message : 'No se pudo cargar el resumen del perfil.')
+    } finally {
+      setLoadingSummary(false)
+    }
+  }
+
   const selectFriend = async (friendId: string) => {
     setSelectedFriendId(friendId)
     setFriendCards([])
     setRequestedCardId('')
     if (!friendId) return
-    setQuerying(true)
+    setActing('loading-friend-cards')
     try {
-      const result = await apiRequest<{ cards: FriendCard[] }>(`/api/users/${friendId}/trade-cards`, token)
+      const result = await apiRequest<{ cards: TradingCardData[] }>(`/api/users/${friendId}/trade-cards`, token)
       setFriendCards(result.cards)
     } catch (cardsError) {
       console.error('Unable to load friend collection for trade.', cardsError)
       showToast(cardsError instanceof Error ? cardsError.message : 'No se pudo cargar su colección.')
     } finally {
-      setQuerying(false)
+      setActing(null)
     }
   }
 
@@ -320,20 +513,38 @@ export function SocialPanel({
                       ? 'Enviada'
                       : 'Agregar'
                 return (
-                <div className="flex min-w-0 items-center gap-2 border border-black bg-[#0e1119] p-2" key={result.id}>
-                  <span className="min-w-0 flex-1 truncate text-xs font-bold">
-                    {result.display_name} <span className="text-muted">@{result.handle}</span>
-                  </span>
-                  <button
-                    className="inline-flex min-h-8 shrink-0 items-center gap-1 border-2 border-black bg-panel px-2 text-[9px] font-black uppercase text-white disabled:opacity-50"
-                    disabled={Boolean(relation) || acting === result.id}
-                    onClick={() => void sendFriendRequest(result)}
-                    type="button"
+                  <div
+                    className="flex min-w-0 items-center gap-2 border border-black bg-[#0e1119] p-2 cursor-pointer"
+                    key={result.id}
+                    onClick={() => void openProfileSummary(result)}
                   >
-                    {acting === result.id ? <LoaderCircle aria-hidden="true" className="h-3 w-3 animate-spin" /> : <UserPlus aria-hidden="true" className="h-3 w-3" />}
-                    {label}
-                  </button>
-                </div>
+                    {result.avatar_url ? (
+                      <img
+                        alt={`Avatar de ${result.display_name}`}
+                        className="h-8 w-8 shrink-0 rounded-full border-2 border-black object-cover"
+                        src={result.avatar_url}
+                      />
+                    ) : (
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-black bg-violet-300 text-ink">
+                        <UserPlus aria-hidden="true" className="h-4 w-4" />
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-xs font-bold">
+                      {result.display_name} <span className="text-muted">@{result.handle}</span>
+                    </span>
+                    <button
+                      className="inline-flex min-h-8 shrink-0 items-center gap-1 border-2 border-black bg-panel px-2 text-[9px] font-black uppercase text-white disabled:opacity-50"
+                      disabled={Boolean(relation) || acting === result.id}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        void sendFriendRequest(result)
+                      }}
+                      type="button"
+                    >
+                      {acting === result.id ? <LoaderCircle aria-hidden="true" className="h-3 w-3 animate-spin" /> : <UserPlus aria-hidden="true" className="h-3 w-3" />}
+                      {label}
+                    </button>
+                  </div>
                 )
               })}
             </div>
@@ -348,8 +559,8 @@ export function SocialPanel({
                 {incomingRequests.map((item) => item.peer && (
                   <div className="flex min-w-0 flex-wrap items-center gap-2 border border-black bg-[#0e1119] p-2" key={item.peer.id}>
                     <span className="min-w-0 flex-1 truncate text-xs font-bold">@{item.peer.handle}</span>
-                    <button className="min-h-8 border-2 border-black bg-emerald-200 px-2 text-[9px] font-black uppercase text-ink disabled:opacity-50" disabled={acting === item.peer.id} onClick={() => void respondFriend(item.peer!.id, true)} type="button">Aceptar</button>
-                    <button className="min-h-8 border-2 border-black bg-panel px-2 text-[9px] font-black uppercase text-muted disabled:opacity-50" disabled={acting === item.peer.id} onClick={() => void respondFriend(item.peer!.id, false)} type="button">Rechazar</button>
+                    <button className="min-h-8 border-2 border-black bg-emerald-200 px-2 text-[9px] font-black uppercase text-ink disabled:opacity-50" disabled={acting === item.peer.id} onClick={(event) => { event.stopPropagation(); void respondFriend(item.peer!.id, true) }} type="button">Aceptar</button>
+                    <button className="min-h-8 border-2 border-black bg-panel px-2 text-[9px] font-black uppercase text-muted disabled:opacity-50" disabled={acting === item.peer.id} onClick={(event) => { event.stopPropagation(); void respondFriend(item.peer!.id, false) }} type="button">Rechazar</button>
                   </div>
                 ))}
                 {outgoingRequests.map((item) => item.peer && (
@@ -368,13 +579,35 @@ export function SocialPanel({
             ) : (
               <div className="mt-3 grid gap-2">
                 {friends.map((item) => item.peer && (
-                  <div className="flex min-w-0 items-center gap-2 border border-black bg-[#0e1119] p-2" key={item.peer.id}>
+                  <div
+                    className="flex min-w-0 items-center gap-2 border border-black bg-[#0e1119] p-2 cursor-pointer"
+                    key={item.peer.id}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void openProfileSummary(item.peer!)
+                      void selectFriend(item.peer.id)
+                    }}
+                  >
+                    {item.peer.avatar_url ? (
+                      <img
+                        alt={`Avatar de ${item.peer.display_name}`}
+                        className="h-8 w-8 shrink-0 rounded-full border-2 border-black object-cover"
+                        src={item.peer.avatar_url}
+                      />
+                    ) : (
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-black bg-violet-300 text-ink">
+                        <Users aria-hidden="true" className="h-4 w-4" />
+                      </span>
+                    )}
                     <span className="min-w-0 flex-1 truncate text-xs font-bold">
                       {item.peer.display_name} <span className="text-muted">@{item.peer.handle}</span>
                     </span>
                     <button
                       className="min-h-8 shrink-0 border-2 border-black bg-panel px-2 text-[9px] font-black uppercase text-rose-200"
-                      onClick={() => void removeFriend(item.peer!.id)}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        void removeFriend(item.peer!.id)
+                      }}
                       type="button"
                     >
                       Quitar
@@ -405,19 +638,23 @@ export function SocialPanel({
               </label>
               <label>
                 <span className="sr-only">Carta para regalar</span>
-                <select
-                  className="min-h-10 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-white disabled:opacity-50"
+                <button
+                  className="min-h-10 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-left text-white disabled:opacity-50 text-left"
                   disabled={!selectedFriendId}
-                  onChange={(event) => setGiftCardId(event.target.value)}
-                  value={giftCardId}
+                  onClick={() => {
+                    if (!selectedFriendId) return
+                    setGiftModalOpen(true)
+                  }}
+                  type="button"
                 >
-                  <option value="">Carta elegible</option>
-                  {ownGiftCards.map((card) => (
-                    <option key={card.inventoryId} value={card.inventoryId}>
-                      {card.name} · {rarityNames[card.rarity]}
-                    </option>
-                  ))}
-                </select>
+                  {giftCardId ? (
+                    <span className="truncate inline-block max-w-[200px]">
+                      {ownCards.find((c) => c.inventoryId === giftCardId)?.name ?? 'Carta elegida'}
+                    </span>
+                  ) : (
+                    'Elige una carta elegible'
+                  )}
+                </button>
               </label>
               <button
                 className="inline-flex min-h-10 items-center justify-center gap-2 border-2 border-black bg-violet-300 px-3 text-xs font-black uppercase text-ink disabled:opacity-40"
@@ -425,7 +662,7 @@ export function SocialPanel({
                 onClick={() => void sendGift()}
                 type="button"
               >
-                {acting === 'gift' ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Send aria-hidden="true" className="h-4 w-4" />}
+                {acting === 'gift' ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Gift aria-hidden="true" className="h-4 w-4" />}
                 Enviar regalo
               </button>
             </div>
@@ -449,17 +686,23 @@ export function SocialPanel({
               </label>
               <label>
                 <span className="sr-only">Carta que ofreces</span>
-                <select
-                  className="min-h-10 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-white disabled:opacity-50"
+                <button
+                  className="min-h-10 w-full min-w-0 border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-left text-white disabled:opacity-50 text-left"
                   disabled={!selectedFriendId}
-                  onChange={(event) => setOfferedCardId(event.target.value)}
-                  value={offeredCardId}
+                  onClick={() => {
+                    if (!selectedFriendId) return
+                    setTradeModalOpen(true)
+                  }}
+                  type="button"
                 >
-                  <option value="">Carta tuya para ofrecer</option>
-                  {tradeableOwnCards.map((card) => (
-                    <option key={card.inventoryId} value={card.inventoryId}>{card.name} · {rarityNames[card.rarity]}</option>
-                  ))}
-                </select>
+                  {offeredCardId ? (
+                    <span className="truncate inline-block max-w-[200px]">
+                      {ownCards.find((c) => c.inventoryId === offeredCardId)?.name ?? 'Carta elegida'}
+                    </span>
+                  ) : (
+                    'Elige tu carta para ofrecer'
+                  )}
+                </button>
               </label>
               <label>
                 <span className="sr-only">Carta solicitada</span>
@@ -469,9 +712,9 @@ export function SocialPanel({
                   onChange={(event) => setRequestedCardId(event.target.value)}
                   value={requestedCardId}
                 >
-                  <option value="">{querying ? 'Cargando...' : 'Carta de tu amigo que solicitas'}</option>
+                  <option value="">{acting === 'loading-friend-cards' ? 'Cargando...' : 'Carta de tu amigo que solicitas'}</option>
                   {friendCards.map((card) => (
-                    <option key={card.userCardId} value={card.userCardId}>{card.name} · {rarityNames[card.rarity]}</option>
+                    <option key={card.id} value={card.id}>{card.name} · {rarityNames[card.rarity]}</option>
                   ))}
                 </select>
               </label>
@@ -562,6 +805,57 @@ export function SocialPanel({
           )}
         </div>
       </div>
+
+      {giftModalOpen && (
+        <CardSelectionModal
+          token={token}
+          open={giftModalOpen}
+          onClose={() => setGiftModalOpen(false)}
+          onSelect={(card) => {
+            setGiftCardId(card.userCardId)
+            setGiftModalOpen(false)
+          }}
+          eligibleCards={ownCards.map((card) => ({
+            ...card,
+            userCardId: card.inventoryId,
+          }))}
+          excludeCardIds={[giftCardId]}
+          untradeableAllowed={false}
+          title="Enviar regalo"
+        />
+      )}
+
+      {tradeModalOpen && (
+        <CardSelectionModal
+          token={token}
+          open={tradeModalOpen}
+          onClose={() => setTradeModalOpen(false)}
+          onSelect={(card) => {
+            setOfferedCardId(card.userCardId)
+            setTradeModalOpen(false)
+          }}
+          eligibleCards={tradeableOwnCards.map((card) => ({
+            ...card,
+            userCardId: card.inventoryId,
+          }))}
+          excludeCardIds={[offeredCardId]}
+          untradeableAllowed={false}
+          title="Proponer intercambio"
+        />
+      )}
+
+      {summaryOpen && (
+        <ProfileSummaryModal
+          open={summaryOpen}
+          onClose={() => {
+            setSummaryOpen(false)
+            setSummary(null)
+            setSummaryUser(null)
+          }}
+          summary={summary}
+          loading={loadingSummary}
+        />
+      )}
     </section>
   )
 }
