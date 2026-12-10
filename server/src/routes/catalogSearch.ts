@@ -3,7 +3,15 @@ import { z } from 'zod'
 import { requireAdmin } from '../middleware/requireAdmin.js'
 import { supabaseAdmin } from '../lib/supabaseAdmin.js'
 
-type CatalogSource = 'anilist' | 'mal' | 'fandom' | 'tvmaze'
+type CatalogSource =
+  | 'anilist'
+  | 'mal'
+  | 'fandom_es'
+  | 'fandom_en'
+  | 'giantbomb'
+  | 'wikipedia'
+  | 'tvmaze'
+  | 'theaudiodb'
 
 type CatalogResult = {
   id: string
@@ -41,20 +49,35 @@ type CatalogCardIdentity = {
 
 const querySchema = z.object({
   q: z.string().trim().min(2).max(100),
-  source: z.enum(['anilist', 'mal', 'fandom', 'tvmaze']),
+  source: z.enum([
+    'anilist',
+    'mal',
+    'fandom_es',
+    'fandom_en',
+    'giantbomb',
+    'wikipedia',
+    'tvmaze',
+    'theaudiodb',
+  ]),
   type: z.enum(['series', 'character']).default('series'),
   wiki: z.string().trim().max(120).optional(),
 })
 
 const castImportSchema = z.object({
-  source: z.enum(['anilist', 'mal', 'tvmaze', 'fandom']),
+  source: z.enum([
+    'anilist',
+    'mal',
+    'tvmaze',
+    'fandom_es',
+    'fandom_en',
+    'giantbomb',
+    'wikipedia',
+    'theaudiodb',
+  ]),
   id: z.string().trim().min(1).max(120),
   series: z.string().trim().min(1).max(120),
   category: z.string().trim().max(200).optional(),
-  quantity: z.union([
-    z.literal('all'),
-    z.number().int().min(1).max(1000),
-  ]).default(20),
+  quantity: z.union([z.literal('all'), z.number().int().min(1).max(1000)]).default(20),
   excludeKeys: z.array(z.string().trim().max(210)).max(5000).default([]),
 })
 
@@ -74,10 +97,13 @@ const anilistSeriesSchema = z.object({
     english: z.string().nullable().optional(),
   }),
   description: z.string().nullable().optional(),
-  coverImage: z.object({
-    extraLarge: z.string().nullable().optional(),
-    large: z.string().nullable().optional(),
-  }).nullable().optional(),
+  coverImage: z
+    .object({
+      extraLarge: z.string().nullable().optional(),
+      large: z.string().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
   siteUrl: z.string().nullable().optional(),
 })
 
@@ -93,15 +119,21 @@ const anilistSearchResponseSchema = z.object({
 const malAnimeSchema = z.object({
   id: z.number(),
   title: z.string(),
-  main_picture: z.object({
-    large: z.string().nullable().optional(),
-    medium: z.string().nullable().optional(),
-  }).nullable().optional(),
-  alternative_titles: z.object({
-    en: z.string().nullable().optional(),
-    ja: z.string().nullable().optional(),
-    synonyms: z.array(z.string()).optional(),
-  }).nullable().optional(),
+  main_picture: z
+    .object({
+      large: z.string().nullable().optional(),
+      medium: z.string().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  alternative_titles: z
+    .object({
+      en: z.string().nullable().optional(),
+      ja: z.string().nullable().optional(),
+      synonyms: z.array(z.string()).optional(),
+    })
+    .nullable()
+    .optional(),
   synopsis: z.string().nullable().optional(),
   mean: z.number().nullable().optional(),
 })
@@ -111,17 +143,21 @@ const malSearchResponseSchema = z.object({
 })
 
 const jikanCharacterResponseSchema = z.object({
-  data: z.array(z.object({
-    character: z.object({
-      mal_id: z.number(),
-      name: z.string(),
-      url: z.string().nullable().optional(),
-      images: z.object({
-        webp: z.object({ image_url: z.string().nullable().optional() }).optional(),
-        jpg: z.object({ image_url: z.string().nullable().optional() }).optional(),
-      }).optional(),
+  data: z.array(
+    z.object({
+      character: z.object({
+        mal_id: z.number(),
+        name: z.string(),
+        url: z.string().nullable().optional(),
+        images: z
+          .object({
+            webp: z.object({ image_url: z.string().nullable().optional() }).optional(),
+            jpg: z.object({ image_url: z.string().nullable().optional() }).optional(),
+          })
+          .optional(),
+      }),
     }),
-  })),
+  ),
   pagination: z.object({ has_next_page: z.boolean().optional() }).optional(),
 })
 
@@ -130,34 +166,47 @@ const tvMazeShowSchema = z.object({
   name: z.string(),
   summary: z.string().nullable().optional(),
   url: z.string().nullable().optional(),
-  image: z.object({
-    medium: z.string().nullable().optional(),
-    original: z.string().nullable().optional(),
-  }).nullable().optional(),
+  image: z
+    .object({
+      medium: z.string().nullable().optional(),
+      original: z.string().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
 })
 
 const tvMazeSearchResponseSchema = z.array(z.object({ show: tvMazeShowSchema }))
 
-const tvMazeCastResponseSchema = z.array(z.object({
-  person: z.object({
-    id: z.number(),
-    name: z.string(),
-    url: z.string().nullable().optional(),
-    image: z.object({
-      medium: z.string().nullable().optional(),
-      original: z.string().nullable().optional(),
-    }).nullable().optional(),
+const tvMazeCastResponseSchema = z.array(
+  z.object({
+    person: z.object({
+      id: z.number(),
+      name: z.string(),
+      url: z.string().nullable().optional(),
+      image: z
+        .object({
+          medium: z.string().nullable().optional(),
+          original: z.string().nullable().optional(),
+        })
+        .nullable()
+        .optional(),
+    }),
+    character: z
+      .object({
+        id: z.number().optional(),
+        name: z.string(),
+        url: z.string().nullable().optional(),
+        image: z
+          .object({
+            medium: z.string().nullable().optional(),
+            original: z.string().nullable().optional(),
+          })
+          .nullable()
+          .optional(),
+      })
+      .nullable(),
   }),
-  character: z.object({
-    id: z.number().optional(),
-    name: z.string(),
-    url: z.string().nullable().optional(),
-    image: z.object({
-      medium: z.string().nullable().optional(),
-      original: z.string().nullable().optional(),
-    }).nullable().optional(),
-  }).nullable(),
-}))
+)
 
 const fandomPageSchema = z.object({
   pageid: z.number(),
@@ -183,15 +232,87 @@ const fandomSiteInfoSchema = z.object({
 
 const fandomCategoryMembersSchema = z.object({
   query: z.object({
-    categorymembers: z.array(z.object({
-      pageid: z.number(),
-      title: z.string(),
-    })).default([]),
+    categorymembers: z
+      .array(
+        z.object({
+          pageid: z.number(),
+          title: z.string(),
+        }),
+      )
+      .default([]),
   }),
-  continue: z.object({
-    cmcontinue: z.string(),
-    continue: z.string().optional(),
-  }).optional(),
+  continue: z
+    .object({
+      cmcontinue: z.string(),
+      continue: z.string().optional(),
+    })
+    .optional(),
+})
+
+const giantBombSearchSchema = z.object({
+  results: z.array(
+    z.object({
+      id: z.number(),
+      name: z.string(),
+      deck: z.string().nullable().optional(),
+      image: z
+        .object({
+          medium_url: z.string().nullable().optional(),
+          super_url: z.string().nullable().optional(),
+          thumb_url: z.string().nullable().optional(),
+          small_url: z.string().nullable().optional(),
+        })
+        .nullable()
+        .optional(),
+      first_appeared_in_game: z
+        .object({ name: z.string().nullable().optional() })
+        .nullable()
+        .optional(),
+      site_detail_url: z.string().nullable().optional(),
+    }),
+  ),
+  number_of_total_results: z.number().optional(),
+})
+
+const giantBombCharacterSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  deck: z.string().nullable().optional(),
+  image: z
+    .object({
+      medium_url: z.string().nullable().optional(),
+      super_url: z.string().nullable().optional(),
+      thumb_url: z.string().nullable().optional(),
+      small_url: z.string().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  first_appeared_in_game: z
+    .object({ name: z.string().nullable().optional() })
+    .nullable()
+    .optional(),
+  site_detail_url: z.string().nullable().optional(),
+})
+
+const wikiSearchSchema = z.object({
+  batchcomplete: z.union([z.boolean(), z.string()]).optional(),
+  query: z.object({
+    pages: z.record(z.string(), z.any()).or(z.array(z.any())).optional(),
+  }),
+})
+
+const theAudioDBSchema = z.object({
+  artists: z.array(
+    z.object({
+      idArtist: z.string(),
+      strArtist: z.string(),
+      strGenre: z.string().nullable().optional(),
+      strCategory: z.string().nullable().optional(),
+      strArtistThumb: z.string().nullable().optional(),
+      strArtistBanner: z.string().nullable().optional(),
+      strWebsite: z.string().nullable().optional(),
+    }),
+  ),
 })
 
 class CatalogProviderError extends Error {
@@ -243,12 +364,12 @@ function cleanText(value: string | null | undefined) {
     .replace(/&amp;/gi, '&')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (match, value: string) => {
-      const codePoint = Number(value)
+    .replace(/&#(\d+);/g, (match, num: string) => {
+      const codePoint = Number(num)
       return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : match
     })
-    .replace(/&#x([\da-f]+);/gi, (match, value: string) => {
-      const codePoint = Number.parseInt(value, 16)
+    .replace(/&#x([\da-f]+);/gi, (match, hex: string) => {
+      const codePoint = Number.parseInt(hex, 16)
       return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : match
     })
     .replace(/\s+/g, ' ')
@@ -272,35 +393,105 @@ function makeResult(
   return { ...result, slug: result.slug || slugify(result.name) }
 }
 
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
-  const response = await fetch(url, {
-    ...init,
-    signal: AbortSignal.timeout(10_000),
+  const maxRetries = 3
+  let lastError: unknown = null
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      const response = await fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(10_000),
+        headers: {
+          accept: 'application/json',
+          'accept-language': 'es-419,es;q=0.9,en;q=0.6',
+          'user-agent': 'WotakoiTCG/1.0 (catalog importer)',
+          ...init?.headers,
+        },
+      })
+      if (!response.ok) {
+        const retryAfter = response.headers.get('retry-after')
+        const body = (await response.text()).replace(/\s+/g, ' ').slice(0, 300)
+        if (response.status === 429 && attempt < maxRetries - 1) {
+          const waitMs = retryAfter ? Number.parseInt(retryAfter, 10) * 1000 : (attempt + 1) * 2000
+          await sleep(Math.min(waitMs, 10_000))
+          continue
+        }
+        throw new CatalogProviderError(
+          `${new URL(url).hostname} returned HTTP ${response.status}${body ? `: ${body}` : ''}`,
+          response.status,
+          retryAfter,
+        )
+      }
+      return response.json()
+    } catch (error) {
+      lastError = error
+      if (error instanceof CatalogProviderError && error.statusCode === 429 && attempt < maxRetries - 1) {
+        await sleep((attempt + 1) * 2000)
+        continue
+      }
+      throw error
+    }
+  }
+  throw lastError
+}
+
+async function fetchGiantBomb(url: string): Promise<unknown> {
+  const apiKey = process.env.GIANTBOMB_API_KEY?.trim()
+  if (!apiKey) {
+    throw new CatalogProviderError(
+      'Giant Bomb API is not configured. Set GIANTBOMB_API_KEY in the project .env file and restart the server.',
+      503,
+    )
+  }
+  const urlWithKey = new URL(url)
+  if (!urlWithKey.pathname.endsWith('/')) {
+    urlWithKey.pathname += '/'
+  }
+  urlWithKey.searchParams.set('api_key', apiKey)
+  urlWithKey.searchParams.set('format', 'json')
+
+  const response = await fetch(urlWithKey.toString(), {
+    signal: AbortSignal.timeout(15_000),
     headers: {
       accept: 'application/json',
-      'accept-language': 'es-419,es;q=0.9,en;q=0.6',
-      'user-agent': 'WotakoiTCG/1.0 (catalog importer)',
-      ...init?.headers,
+      'user-agent': 'WotakoiTCG/1.0 (CatalogImporter)',
     },
   })
   if (!response.ok) {
-    const body = (await response.text()).replace(/\s+/g, ' ').slice(0, 300)
+    const body = (await response.text()).replace(/\s+/g, ' ').slice(0, 200)
     throw new CatalogProviderError(
-      `${new URL(url).hostname} returned HTTP ${response.status}${body ? `: ${body}` : ''}`,
+      `Giant Bomb returned HTTP ${response.status}${body ? `: ${body}` : ''}`,
       response.status,
       response.headers.get('retry-after'),
+    )
+  }
+  const contentType = response.headers.get('content-type') ?? ''
+  if (!contentType.includes('application/json')) {
+    const body = (await response.text()).replace(/\s+/g, ' ').slice(0, 200)
+    throw new CatalogProviderError(
+      `Giant Bomb returned non-JSON content (${contentType})${body ? `: ${body}` : ''}`,
+      response.status,
     )
   }
   return response.json()
 }
 
+/* ------------------------------------------------------------------ */
+/* AniList                                                            */
+/* ------------------------------------------------------------------ */
+
 async function searchAniList(query: string, type: 'series' | 'character') {
-  const selection = type === 'series'
-    ? `media(search: $search, type: ANIME) {
+  const selection =
+    type === 'series'
+      ? `media(search: $search, type: ANIME) {
         id title { userPreferred romaji english }
         description(asHtml: false) coverImage { extraLarge large } siteUrl
       }`
-    : `characters(search: $search) {
+      : `characters(search: $search) {
         id name { full } description(asHtml: false) image { large } siteUrl
       }`
   const response = await fetchJson('https://graphql.anilist.co', {
@@ -313,18 +504,24 @@ async function searchAniList(query: string, type: 'series' | 'character') {
   })
   const parsed = anilistSearchResponseSchema.parse(response).data.Page
   if (type === 'character') {
-    return (parsed.characters ?? []).map((item) => makeResult({
-      id: String(item.id),
-      name: item.name.full,
-      series: 'Por confirmar',
-      description: cleanText(item.description),
-      imageUrl: secureUrl(item.image?.large),
-      source: 'anilist',
-      sourceUrl: secureUrl(item.siteUrl),
-    }))
+    return (parsed.characters ?? []).map((item) =>
+      makeResult({
+        id: String(item.id),
+        name: item.name.full,
+        series: 'Por confirmar',
+        description: cleanText(item.description),
+        imageUrl: secureUrl(item.image?.large),
+        source: 'anilist',
+        sourceUrl: secureUrl(item.siteUrl),
+      }),
+    )
   }
   return (parsed.media ?? []).map((item) => {
-    const name = item.title.userPreferred ?? item.title.english ?? item.title.romaji ?? `AniList ${item.id}`
+    const name =
+      item.title.userPreferred ??
+      item.title.english ??
+      item.title.romaji ??
+      `AniList ${item.id}`
     return makeResult({
       id: String(item.id),
       name,
@@ -336,6 +533,10 @@ async function searchAniList(query: string, type: 'series' | 'character') {
     })
   })
 }
+
+/* ------------------------------------------------------------------ */
+/* MyAnimeList                                                        */
+/* ------------------------------------------------------------------ */
 
 async function searchMal(query: string): Promise<CatalogResult[]> {
   const clientId = process.env.MAL_CLIENT_ID?.trim()
@@ -350,32 +551,45 @@ async function searchMal(query: string): Promise<CatalogResult[]> {
   url.searchParams.set('q', query)
   url.searchParams.set('limit', '15')
   url.searchParams.set('fields', 'id,title,main_picture,alternative_titles,synopsis,mean')
-  const data = malSearchResponseSchema.parse(await fetchJson(url.toString(), {
-    headers: { 'X-MAL-CLIENT-ID': clientId },
-  })).data
+  const data = malSearchResponseSchema.parse(
+    await fetchJson(url.toString(), {
+      headers: { 'X-MAL-CLIENT-ID': clientId },
+    }),
+  ).data
 
-  return data.map(({ node }) => makeResult({
-    id: String(node.id),
-    name: node.title,
-    series: node.title,
-    description: cleanText(node.synopsis),
-    imageUrl: secureUrl(node.main_picture?.large || node.main_picture?.medium),
-    source: 'mal',
-    sourceUrl: `https://myanimelist.net/anime/${node.id}`,
-  }))
+  return data.map(({ node }) =>
+    makeResult({
+      id: String(node.id),
+      name: node.title,
+      series: node.title,
+      description: cleanText(node.synopsis),
+      imageUrl: secureUrl(node.main_picture?.large || node.main_picture?.medium),
+      source: 'mal',
+      sourceUrl: `https://myanimelist.net/anime/${node.id}`,
+    }),
+  )
 }
+
+/* ------------------------------------------------------------------ */
+/* Fandom (es / en)                                                   */
+/* ------------------------------------------------------------------ */
 
 function normalizeFandomHost(value: string) {
   const host = value.toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')
   const normalized = host.includes('.') ? host : `${host}.fandom.com`
   if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.fandom\.com$/.test(normalized)) {
-    throw new Error('Provide a Fandom wiki subdomain, for example onepiece or onepiece.fandom.com.')
+    throw new Error(
+      'Provide a Fandom wiki subdomain, for example onepiece or onepiece.fandom.com.',
+    )
   }
   return normalized
 }
 
 function fandomSeriesName(host: string) {
-  return host.split('.')[0].replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+  return host
+    .split('.')[0]
+    .replace(/-/g, ' ')
+    .replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
 function parseFandomInput(value: string) {
@@ -396,11 +610,12 @@ function parseFandomInput(value: string) {
 }
 
 function fandomWikiSlugCandidates(query: string) {
-  const words = query
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .match(/[a-z0-9]+/g) ?? []
+  const words =
+    query
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .match(/[a-z0-9]+/g) ?? []
   if (words.length === 0) return []
 
   const candidates = new Set([words.join(''), words.join('-'), slugify(query)])
@@ -408,42 +623,21 @@ function fandomWikiSlugCandidates(query: string) {
   return [...candidates].filter(Boolean).map((slug) => `${slug}.fandom.com`)
 }
 
-/** Intenta descubrir wikis reales de Fandom usando la API de sugerencias comunitarias. */
-async function fetchFandomSuggestions(query: string): Promise<{host: string; title: string}[]> {
-  const url = new URL('https://community.fandom.com/wikia.php')
-  url.searchParams.set('controller', 'UnifiedSearchSuggestionsController')
-  url.searchParams.set('method', 'getSuggestions')
-  url.searchParams.set('query', query)
-  url.searchParams.set('format', 'json')
-  try {
-    const data = await fetchJson(url.toString())
-    let items: any[] = []
-    if (Array.isArray(data)) {
-      items = data
-    } else if (data && typeof data === 'object' && 'suggestions' in data) {
-      items = (data as any).suggestions
-    }
-    return items
-      .filter((item: any) => item?.title)
-      .map((item: any) => {
-        const host = item.title?.replace(/ /g, '_').toLowerCase()
-        return { host: `${host}.fandom.com`, title: item.title }
-      })
-  } catch (e) {
-    console.warn('Error fetching Fandom suggestions', e)
-    return []
-  }
-}
-
-async function searchFandomArticles(query: string, host: string, lang: 'es' | 'en') {
-  const url = new URL(`https://${host}/api.php`)
+async function searchFandomArticles(
+  host: string,
+  query: string,
+  lang: 'es' | 'en',
+  subdomain: 'es' | 'www' | null = null,
+) {
+  const langPart = subdomain ? `${subdomain}.` : `${lang}.`
+  const url = new URL(`https://${langPart}${host}/api.php`)
   url.searchParams.set('action', 'query')
   url.searchParams.set('list', 'search')
   url.searchParams.set('srsearch', query)
   url.searchParams.set('format', 'json')
   url.searchParams.set('uselang', lang)
   const data = await fetchJson(url.toString())
-  const search = data as { query: { search: { pageid: number; title: string }[] } }
+  const search = data as { query?: { search?: { pageid: number; title: string }[] } }
   return (search.query?.search ?? []).map((p) => p.title) ?? []
 }
 
@@ -452,8 +646,10 @@ async function validateFandomWiki(
   categoryTitle?: string,
   requestedSeries?: string,
   lang: 'es' | 'en' = 'es',
+  subdomain: 'es' | 'www' | null = null,
 ): Promise<FandomWikiCandidate> {
-  const url = new URL(`https://${host}/${lang}/api.php`)
+  const langPart = subdomain ? `${subdomain}.` : `${lang}.`
+  const url = new URL(`https://${langPart}${host}/${lang}/api.php`)
   url.searchParams.set('action', 'query')
   url.searchParams.set('meta', 'siteinfo')
   url.searchParams.set('siprop', 'general')
@@ -466,54 +662,186 @@ async function validateFandomWiki(
     host,
     name,
     series: requestedSeries?.trim() || name,
-    sourceUrl: `https://${host}/${lang}/`,
+    sourceUrl: `https${subdomain ? '.' : ''}://${langPart}${host}/${lang}/`,
     ...(categoryTitle ? { categoryTitle } : {}),
   }
 }
 
-async function resolveFandomWikis(query: string, wikiInput?: string): Promise<FandomWikiCandidate[]> {
-  // ------------ 1. Intento con la API de sugerencias de Fandom ------------
-  const suggestions = await fetchFandomSuggestions(query)
-  if (suggestions.length > 0) {
-    // Usamos la primera sugerencia que tenga artículos asociados
-    const first = suggestions[0]
-    const articlesEs = await searchFandomArticles(first.host, query, 'es')
-    if (articlesEs.length > 0) {
-      return [await validateFandomWiki(first.host, undefined, query, 'es')]
-    }
-    // Fallback a inglés si el español no tiene artículos
-    const articlesEn = await searchFandomArticles(first.host, query, 'en')
-    if (articlesEn.length > 0) {
-      return [await validateFandomWiki(first.host, undefined, query, 'en')]
+const wikidataSearchSchema = z.object({
+  search: z.array(
+    z.object({
+      id: z.string(),
+      label: z.string(),
+      description: z.string().nullable().optional(),
+    }),
+  ),
+})
+
+const wikidataEntitiesSchema = z.object({
+  entities: z.record(
+    z.string(),
+    z.object({
+      claims: z.record(
+        z.string(),
+        z.array(
+          z.object({
+            mainsnak: z.object({
+              datavalue: z.object({
+                value: z.string(),
+              }).nullable().optional(),
+            }),
+          }),
+        ),
+      ),
+      labels: z.record(
+        z.string(),
+        z.object({ value: z.string() }),
+      ),
+    }),
+  ),
+})
+
+async function fetchWikidataFandomWikis(query: string, lang: 'es' | 'en'): Promise<Array<{ id: string; label: string; fandomId?: string }>> {
+  const searchUrl = new URL('https://www.wikidata.org/w/api.php')
+  searchUrl.searchParams.set('action', 'wbsearchentities')
+  searchUrl.searchParams.set('search', query)
+  searchUrl.searchParams.set('language', lang === 'es' ? 'es' : 'en')
+  searchUrl.searchParams.set('format', 'json')
+  searchUrl.searchParams.set('limit', '5')
+  searchUrl.searchParams.set('origin', '*')
+
+  const searchData = wikidataSearchSchema.parse(await fetchJson(searchUrl.toString()))
+  const results = searchData.search ?? []
+
+  const candidates: Array<{ id: string; label: string; fandomId?: string }> = []
+  for (const item of results.slice(0, 3)) {
+    try {
+      await sleep(800)
+      const entityUrl = new URL(`https://www.wikidata.org/w/api.php`)
+      entityUrl.searchParams.set('action', 'wbgetentities')
+      entityUrl.searchParams.set('ids', item.id)
+      entityUrl.searchParams.set('props', 'claims|labels')
+      entityUrl.searchParams.set('languages', lang === 'es' ? 'es' : 'en')
+      entityUrl.searchParams.set('format', 'json')
+      entityUrl.searchParams.set('origin', '*')
+
+      const entityData = wikidataEntitiesSchema.parse(await fetchJson(entityUrl.toString()))
+      const entity = entityData.entities[item.id]
+      if (!entity) continue
+
+      let fandomId: string | undefined
+      const claims = entity.claims ?? {}
+      const p6262 = claims['P6262']
+      if (p6262 && Array.isArray(p6262)) {
+        for (const claim of p6262) {
+          const value = claim.mainsnak?.datavalue?.value
+          if (typeof value === 'string' && value) {
+            fandomId = value
+            break
+          }
+        }
+      }
+
+      candidates.push({
+        id: item.id,
+        label: item.label,
+        ...(fandomId ? { fandomId } : {}),
+      })
+    } catch {
+      // Ignora entidades de Wikidata que no se puedan leer
     }
   }
+  return candidates
+}
 
-  // ------------ 2. Fallback a la lógica original --------------------
+async function fetchFandomCrossWikiSuggestions(query: string): Promise<Array<{ host: string; title: string }>> {
+  try {
+    const url = new URL('https://community.fandom.com/wiki/Special:Search')
+    url.searchParams.set('query', query)
+    url.searchParams.set('scope', 'cross-wiki')
+    url.searchParams.set('navigationSearch', 'true')
+
+    const response = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(10_000),
+      headers: {
+        accept: 'text/html,application/xhtml+xml',
+        'accept-language': 'es-419,es;q=0.9,en;q=0.6',
+        'user-agent': 'WotakoiTCG/1.0 (catalog importer)',
+      },
+    })
+    if (!response.ok) return []
+
+    const html = await response.text()
+    const hosts = new Set<string>()
+    const wikiRegex = /https?:\/\/([a-z0-9-]+\.fandom\.com)/gi
+    let match: RegExpExecArray | null
+    while ((match = wikiRegex.exec(html)) !== null) {
+      hosts.add(match[1])
+    }
+    return Array.from(hosts).map((host) => ({ host, title: host }))
+  } catch {
+    return []
+  }
+}
+
+async function resolveFandomWikis(
+  query: string,
+  wikiInput?: string,
+  lang: 'es' | 'en' = 'es',
+): Promise<FandomWikiCandidate[]> {
   if (wikiInput?.trim()) {
     const parsedInput = parseFandomInput(wikiInput)
-    return [await validateFandomWiki(parsedInput.host, parsedInput.categoryTitle, query)]
+    return [await validateFandomWiki(parsedInput.host, parsedInput.categoryTitle, query, lang)]
   }
 
+  const subdomain = lang === 'es' ? 'es.' : ''
+
+  // 1. Intento vía Wikidata (propiedad P6262 = Fandom wiki ID)
+  const wikidataCandidates = await fetchWikidataFandomWikis(query, lang)
+  for (const candidate of wikidataCandidates) {
+    const host = candidate.fandomId ? normalizeFandomHost(candidate.fandomId) : null
+    if (!host) continue
+    try {
+      const titles = await searchFandomArticles(host, query, lang)
+      if (titles.length > 0) {
+        return [await validateFandomWiki(host, undefined, query, lang, subdomain as 'es' | 'www' | null)]
+      }
+    } catch {
+      continue
+    }
+  }
+
+  // 2. Intento vía buscador cross-wiki de Fandom
+  const crossWiki = await fetchFandomCrossWikiSuggestions(query)
+  for (const entry of crossWiki) {
+    try {
+      const titles = await searchFandomArticles(entry.host, query, lang)
+      if (titles.length > 0) {
+        return [await validateFandomWiki(entry.host, undefined, query, lang, subdomain as 'es' | 'www' | null)]
+      }
+    } catch {
+      continue
+    }
+  }
+
+  // 3. Fallback a slug candidates originales
   const wikiPrefix = query.match(/^([a-z0-9-]+)\s*:\s*.+$/i)?.[1]
   const hosts = wikiPrefix
     ? [normalizeFandomHost(wikiPrefix)]
     : fandomWikiSlugCandidates(query)
 
-  const candidates = await Promise.all(hosts.map(async (host) => {
-    // First try Spanish
-    const spanishTitles = await searchFandomArticles(query, host, 'es')
-    if (spanishTitles.length > 0) {
-      return await validateFandomWiki(host, undefined, query, 'es')
+  const found: FandomWikiCandidate[] = []
+  for (const host of hosts) {
+    try {
+      const titles = await searchFandomArticles(host, query, lang)
+      if (titles.length > 0) {
+        found.push(await validateFandomWiki(host, undefined, query, lang, subdomain as 'es' | 'www' | null))
+      }
+    } catch {
+      continue
     }
-    // Fallback to English
-    const englishTitles = await searchFandomArticles(query, host, 'en')
-    if (englishTitles.length > 0) {
-      return await validateFandomWiki(host, undefined, query, 'en')
-    }
-    return null
-  }))
-  const matches = candidates.filter((candidate): candidate is FandomWikiCandidate => candidate !== null)
-  return matches
+  }
+  return found
 }
 
 function fandomPages(payload: unknown) {
@@ -521,22 +849,27 @@ function fandomPages(payload: unknown) {
   const query = (payload as { query?: { pages?: Record<string, unknown> } }).query
   const pages = query?.pages
   if (!pages || typeof pages !== 'object') return []
-  return Object.values(pages)
-    .flatMap((page) => {
-      const parsed = fandomPageSchema.safeParse(page)
-      return parsed.success ? [parsed.data] : []
-    })
+  return Object.values(pages).flatMap((page) => {
+    const parsed = fandomPageSchema.safeParse(page)
+    return parsed.success ? [parsed.data] : []
+  })
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
+    ? (value as Record<string, unknown>)
     : null
 }
 
-async function fandomPageDetails(host: string, titles: string[]) {
+async function fandomPageDetails(
+  host: string,
+  titles: string[],
+  lang: 'es' | 'en' = 'es',
+  subdomain: 'es' | 'www' | null = null,
+) {
   if (titles.length === 0) return []
-  const url = new URL(`https://${host}/es/api.php`)
+  const langPart = subdomain ? `${subdomain}.` : `${lang}.`
+  const url = new URL(`https://${langPart}${host}/${lang}/api.php`)
   url.searchParams.set('action', 'query')
   url.searchParams.set('titles', titles.join('|'))
   url.searchParams.set('prop', 'pageimages|extracts')
@@ -546,14 +879,14 @@ async function fandomPageDetails(host: string, titles: string[]) {
   url.searchParams.set('explaintext', '1')
   url.searchParams.set('format', 'json')
   url.searchParams.set('origin', '*')
-  url.searchParams.set('uselang', 'es')
+  url.searchParams.set('uselang', lang)
   const pages = fandomPages(await fetchJson(url.toString()))
   const missingAbstracts = pages.filter((page) => !page.extract)
   if (missingAbstracts.length === 0) return pages
 
   const summaries = new Map<number, z.infer<typeof fandomArticleSummarySchema>>()
   try {
-    const summaryUrl = new URL(`https://${host}/api/v1/Articles/Details`)
+    const summaryUrl = new URL(`https://${langPart}${host}/api/v1/Articles/Details`)
     summaryUrl.searchParams.set('ids', missingAbstracts.map((page) => page.pageid).join(','))
     const payload = await fetchJson(summaryUrl.toString())
     const root = asRecord(payload)
@@ -566,31 +899,40 @@ async function fandomPageDetails(host: string, titles: string[]) {
     console.warn(`Fandom article summaries were unavailable from ${host}.`, error)
   }
 
-  const summariesMissing = missingAbstracts.filter((page) => !summaries.get(page.pageid)?.abstract)
+  const summariesMissing = missingAbstracts.filter(
+    (page) => !summaries.get(page.pageid)?.abstract,
+  )
   const parsedDescriptions = new Map<number, string>()
   for (let offset = 0; offset < summariesMissing.length; offset += 5) {
-    await Promise.all(summariesMissing.slice(offset, offset + 5).map(async (page) => {
-      try {
-        const parseUrl = new URL(`https://${host}/es/api.php`)
-        parseUrl.searchParams.set('action', 'parse')
-        parseUrl.searchParams.set('page', page.title)
-        parseUrl.searchParams.set('prop', 'text')
-        parseUrl.searchParams.set('section', '0')
-        parseUrl.searchParams.set('format', 'json')
-        parseUrl.searchParams.set('uselang', 'es')
-        const payload = z.object({
-          parse: z.object({ text: z.object({ '*': z.string() }) }),
-        }).parse(await fetchJson(parseUrl.toString()))
-        const paragraphs = payload.parse.text['*'].match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) ?? []
-        const description = paragraphs
-          .map((paragraph) => cleanText(paragraph))
-          .find((paragraph) => paragraph.length > 40)
-        if (description) parsedDescriptions.set(page.pageid, description)
-      } catch (error) {
-        console.warn(`Unable to extract a Fandom article introduction from ${host}.`, error)
-      }
-    }
-    ))
+    await Promise.all(
+      summariesMissing.slice(offset, offset + 5).map(async (page) => {
+        try {
+          const parseUrl = new URL(`https://${langPart}${host}/${lang}/api.php`)
+          parseUrl.searchParams.set('action', 'parse')
+          parseUrl.searchParams.set('page', page.title)
+          parseUrl.searchParams.set('prop', 'text')
+          parseUrl.searchParams.set('section', '0')
+          parseUrl.searchParams.set('format', 'json')
+          parseUrl.searchParams.set('uselang', lang)
+          const payload = z
+            .object({
+              parse: z.object({ text: z.object({ '*': z.string() }) }),
+            })
+            .parse(await fetchJson(parseUrl.toString()))
+          const paragraphs =
+            payload.parse.text['*'].match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) ?? []
+          const description = paragraphs
+            .map((paragraph) => cleanText(paragraph))
+            .find((paragraph) => paragraph.length > 40)
+          if (description) parsedDescriptions.set(page.pageid, description)
+        } catch (error) {
+          console.warn(
+            `Unable to extract a Fandom article introduction from ${host}.`,
+            error,
+          )
+        }
+      }),
+    )
   }
 
   return pages.map((page) => {
@@ -598,25 +940,34 @@ async function fandomPageDetails(host: string, titles: string[]) {
     return {
       ...page,
       extract: page.extract ?? summary?.abstract ?? parsedDescriptions.get(page.pageid),
-      original: page.original ?? (summary?.thumbnail ? { source: summary.thumbnail } : undefined),
+      original:
+        page.original ?? (summary?.thumbnail ? { source: summary.thumbnail } : undefined),
     }
   })
 }
 
 function isFandomCharacterTitle(title: string) {
-  return !/^(?:Categor[ií]a|Category|Archivo|File):/i.test(title)
-    && !/\/(?:Galer[ií]a|Gallery)$/i.test(title)
+  return (
+    !/^(?:Categor[ií]a|Category|Archivo|File):/i.test(title) &&
+    !/\/(?:Galer[ií]a|Gallery)$/i.test(title)
+  )
 }
 
-async function* fandomCategoryMembers(host: string, category: string) {
-  const url = new URL(`https://${host}/es/api.php`)
+async function* fandomCategoryMembers(
+  host: string,
+  category: string,
+  lang: 'es' | 'en' = 'es',
+  subdomain: 'es' | 'www' | null = null,
+) {
+  const langPart = subdomain ? `${subdomain}.` : `${lang}.`
+  const url = new URL(`https://${langPart}${host}/${lang}/api.php`)
   url.searchParams.set('action', 'query')
   url.searchParams.set('list', 'categorymembers')
   url.searchParams.set('cmtitle', category)
   url.searchParams.set('cmnamespace', '0')
   url.searchParams.set('cmlimit', '500')
   url.searchParams.set('format', 'json')
-  url.searchParams.set('uselang', 'es')
+  url.searchParams.set('uselang', lang)
 
   const seenContinuations = new Set<string>()
   for (;;) {
@@ -633,22 +984,280 @@ async function* fandomCategoryMembers(host: string, category: string) {
   }
 }
 
+async function searchFandomCharacters(
+  query: string,
+  lang: 'es' | 'en',
+  wikiInput?: string,
+): Promise<CatalogResult[]> {
+  const wikis = await resolveFandomWikis(query, wikiInput, lang)
+  const results: CatalogResult[] = []
+  for (const wiki of wikis) {
+    const subdomain = lang === 'es' ? ('es' as const) : null
+    const categories = [lang === 'es' ? 'Categoría:Personajes' : 'Category:Characters']
+    for (const category of categories) {
+      for await (const member of fandomCategoryMembers(
+        wiki.host,
+        category,
+        lang,
+        subdomain,
+      )) {
+        const pageUrl = new URL(
+          `/wiki/${encodeURIComponent(member.title.replace(/ /g, '_'))}`,
+          `https://${lang === 'es' ? 'es.' : ''}${wiki.host}`,
+        )
+        const result = makeResult({
+          id: String(member.pageid),
+          name: member.title,
+          series: wiki.series,
+          description: '',
+          imageUrl: null,
+          source: lang === 'es' ? 'fandom_es' : 'fandom_en',
+          sourceUrl: pageUrl.toString(),
+          slug: slugify(`${wiki.series}-${member.title}`),
+        })
+        results.push(result)
+        if (results.length >= 15) break
+      }
+      if (results.length >= 15) break
+    }
+    if (results.length >= 15) break
+  }
+  return results
+}
+
+async function searchFandomSpecificCharacter(
+  query: string,
+  lang: 'es' | 'en',
+  wikiInput?: string,
+): Promise<CatalogResult[]> {
+  const wikis = await resolveFandomWikis(query, wikiInput, lang)
+  const results: CatalogResult[] = []
+  for (const wiki of wikis) {
+    const subdomain = lang === 'es' ? ('es' as const) : null
+    const titles = await searchFandomArticles(wiki.host, query, lang, subdomain)
+    if (titles.length === 0) continue
+    const details = await fandomPageDetails(
+      wiki.host,
+      titles.slice(0, 10),
+      lang,
+      subdomain,
+    )
+    for (const page of details) {
+      results.push({
+        ...makeResult({
+          id: String(page.pageid),
+          name: page.title,
+          series: wiki.series,
+          description: cleanText(page.extract),
+          imageUrl: fandomImageUrl(
+            page.original?.source ?? page.thumbnail?.source,
+          ),
+          source: lang === 'es' ? 'fandom_es' : 'fandom_en',
+          sourceUrl: `https${lang === 'es' ? '.es.' : '.'}${wiki.host}/wiki/${encodeURIComponent(page.title.replace(/ /g, '_'))}`,
+          slug: slugify(`${wiki.series}-${page.title}`),
+        }),
+      })
+      if (results.length >= 15) break
+    }
+    if (results.length >= 15) break
+  }
+  return results
+}
+
+/* ------------------------------------------------------------------ */
+/* Giant Bomb (Personajes de Videojuegos)                             */
+/* ------------------------------------------------------------------ */
+
+async function searchGiantBomb(
+  query: string,
+  type: 'series' | 'character',
+): Promise<CatalogResult[]> {
+  if (type === 'series') {
+    throw new Error('Giant Bomb only supports character search.')
+  }
+
+  const searchUrl = new URL('https://www.giantbomb.com/api/search/')
+  searchUrl.searchParams.set('query', query)
+  searchUrl.searchParams.set('resources', 'character')
+  searchUrl.searchParams.set('limit', '15')
+  const data = giantBombSearchSchema.parse(await fetchGiantBomb(searchUrl.toString()))
+
+  const results: CatalogResult[] = []
+  for (const item of data.results) {
+    const image =
+      secureUrl(item.image?.super_url) ??
+      secureUrl(item.image?.medium_url) ??
+      secureUrl(item.image?.thumb_url)
+    results.push(
+      makeResult({
+        id: String(item.id),
+        name: item.name,
+        series: item.first_appeared_in_game?.name ?? 'Videojuego',
+        description: cleanText(item.deck),
+        imageUrl: image,
+        source: 'giantbomb',
+        sourceUrl: secureUrl(item.site_detail_url),
+      }),
+    )
+  }
+  return results
+}
+
+async function getGiantBombCharacterById(id: string): Promise<CatalogResult> {
+  const url = new URL(`https://www.giantbomb.com/api/character/${id}/`)
+  const data = giantBombCharacterSchema.parse(await fetchGiantBomb(url.toString()))
+  return makeResult({
+    id: String(data.id),
+    name: data.name,
+    series: data.first_appeared_in_game?.name ?? 'Videojuego',
+    description: cleanText(data.deck),
+    imageUrl:
+      secureUrl(data.image?.super_url) ??
+      secureUrl(data.image?.medium_url) ??
+      secureUrl(data.image?.thumb_url),
+    source: 'giantbomb',
+    sourceUrl: secureUrl(data.site_detail_url),
+  })
+}
+
+/* ------------------------------------------------------------------ */
+/* Wikipedia / Wikimedia (Personajes Ficticios y Artistas Musicales)  */
+/* ------------------------------------------------------------------ */
+
+async function searchWikipedia(
+  query: string,
+  lang: 'es' | 'en',
+  type: 'series' | 'character',
+): Promise<CatalogResult[]> {
+  const host = lang === 'es' ? 'es.wikipedia.org' : 'en.wikipedia.org'
+  const url = new URL(`https://${host}/w/api.php`)
+  url.searchParams.set('action', 'query')
+  url.searchParams.set('generator', 'search')
+  url.searchParams.set('gsrsearch', query)
+  url.searchParams.set('gsrnamespace', '0')
+  url.searchParams.set('gsrlimit', '15')
+  url.searchParams.set('prop', 'pageimages|extracts')
+  url.searchParams.set('pithumbsize', '600')
+  url.searchParams.set('pilimit', 'max')
+  url.searchParams.set('exintro', '1')
+  url.searchParams.set('explaintext', '1')
+  url.searchParams.set('exlimit', 'max')
+  url.searchParams.set('format', 'json')
+  url.searchParams.set('formatversion', '2')
+  url.searchParams.set('origin', '*')
+
+  const response = await fetch(url.toString(), {
+    signal: AbortSignal.timeout(10_000),
+    headers: {
+      accept: 'application/json',
+      'accept-language': 'es-419,es;q=0.9,en;q=0.6',
+      'user-agent': 'WotakoiTCG/1.0 (catalog importer)',
+    },
+  })
+  if (!response.ok) {
+    const body = (await response.text()).replace(/\s+/g, ' ').slice(0, 300)
+    throw new CatalogProviderError(
+      `${host} returned HTTP ${response.status}${body ? `: ${body}` : ''}`,
+      response.status,
+      response.headers.get('retry-after'),
+    )
+  }
+  const data = wikiSearchSchema.parse(await response.json())
+  const pages = data.query?.pages ?? []
+  const pagesList = Array.isArray(pages) ? pages : Object.values(pages ?? {})
+  const results: CatalogResult[] = []
+
+  for (const page of pagesList) {
+    const title = page?.title
+    const thumbnail = page?.thumbnail
+    const image = secureUrl(thumbnail?.source ?? page?.pageimage ?? null)
+    if (!image) continue
+    const extract = cleanText(page?.extract)
+    results.push(
+      makeResult({
+        id: String(page?.pageid),
+        name: title ?? '',
+        series: type === 'character' ? 'Personaje / Artista' : title ?? '',
+        description: extract,
+        imageUrl: image,
+        source: 'wikipedia',
+        sourceUrl: `https://${host}/wiki/${encodeURIComponent(title?.replace(/ /g, '_') ?? '')}`,
+      }),
+    )
+  }
+  return results
+}
+
+/* ------------------------------------------------------------------ */
+/* TheAudioDB (Artistas Musicales y Bandas)                           */
+/* ------------------------------------------------------------------ */
+
+async function searchTheAudioDB(query: string): Promise<CatalogResult[]> {
+  const url = new URL('https://www.theaudiodb.com/api/v1/json/2/search.php')
+  url.searchParams.set('s', query)
+  const data = theAudioDBSchema.parse(await fetchJson(url.toString()))
+
+  return (data.artists ?? []).map((artist) =>
+    makeResult({
+      id: artist.idArtist,
+      name: artist.strArtist,
+      series: artist.strCategory ?? artist.strGenre ?? 'Música',
+      description: artist.strGenre ?? '',
+      imageUrl: secureUrl(artist.strArtistThumb),
+      source: 'theaudiodb',
+      sourceUrl: secureUrl(artist.strWebsite),
+    }),
+  )
+}
+
+async function getTheAudioDBArtistById(id: string): Promise<CatalogResult | null> {
+  const url = new URL('https://www.theaudiodb.com/api/v1/json/2/artist.php')
+  url.searchParams.set('i', id)
+  const data = theAudioDBSchema.parse(await fetchJson(url.toString()))
+  const artist = (data.artists ?? [])[0]
+  if (!artist) return null
+  return makeResult({
+    id: artist.idArtist,
+    name: artist.strArtist,
+    series: artist.strCategory ?? artist.strGenre ?? 'Música',
+    description: artist.strGenre ?? '',
+    imageUrl: secureUrl(artist.strArtistThumb),
+    source: 'theaudiodb',
+    sourceUrl: secureUrl(artist.strWebsite),
+  })
+}
+
+/* ------------------------------------------------------------------ */
+/* Legacy TVMaze                                                      */
+/* ------------------------------------------------------------------ */
+
 async function searchTvMaze(query: string): Promise<CatalogResult[]> {
   const url = new URL('https://api.tvmaze.com/search/shows')
   url.searchParams.set('q', query)
   const data = tvMazeSearchResponseSchema.parse(await fetchJson(url.toString()))
-  return data.slice(0, 15).map(({ show }) => makeResult({
-    id: String(show.id),
-    name: show.name,
-    series: show.name,
-    description: cleanText(show.summary),
-    imageUrl: secureUrl(show.image?.original ?? show.image?.medium),
-    source: 'tvmaze',
-    sourceUrl: secureUrl(show.url),
-  }))
+  return data.slice(0, 15).map(({ show }) =>
+    makeResult({
+      id: String(show.id),
+      name: show.name,
+      series: show.name,
+      description: cleanText(show.summary),
+      imageUrl: secureUrl(show.image?.original ?? show.image?.medium),
+      source: 'tvmaze',
+      sourceUrl: secureUrl(show.url),
+    }),
+  )
 }
 
-async function searchCatalog(query: string, source: Exclude<CatalogSource, 'fandom'>, type: 'series' | 'character') {
+/* ------------------------------------------------------------------ */
+/* Dispatchers                                                        */
+/* ------------------------------------------------------------------ */
+
+async function searchCatalog(
+  query: string,
+  source: CatalogSource,
+  type: 'series' | 'character',
+  wiki?: string,
+): Promise<CatalogResult[]> {
   if (source === 'anilist') return searchAniList(query, type)
   if (source === 'mal') {
     if (type === 'character') {
@@ -656,10 +1265,24 @@ async function searchCatalog(query: string, source: Exclude<CatalogSource, 'fand
     }
     return searchMal(query)
   }
+  if (source === 'fandom_es') return searchFandomCharacters(query, 'es', wiki)
+  if (source === 'fandom_en') return searchFandomCharacters(query, 'en', wiki)
+  if (source === 'giantbomb') return searchGiantBomb(query, type)
+  if (source === 'wikipedia') return searchWikipedia(query, 'en', type)
+  if (source === 'theaudiodb') return searchTheAudioDB(query)
   if (type === 'character') {
     throw new Error('TVMaze searches series; use “Importar elenco” to add its characters.')
   }
   return searchTvMaze(query)
+}
+
+async function searchFandomSpecificCharacterDirect(
+  query: string,
+  source: 'fandom_es' | 'fandom_en',
+  wiki?: string,
+): Promise<CatalogResult[]> {
+  const lang = source === 'fandom_es' ? 'es' : 'en'
+  return searchFandomSpecificCharacter(query, lang, wiki)
 }
 
 function castIdentityKey(series: string, name: string) {
@@ -677,7 +1300,9 @@ async function loadExistingCardIdentities(): Promise<CatalogCardIdentity[]> {
       .range(offset, offset + pageSize - 1)
     if (error) {
       console.error('Unable to load existing cards before catalog cast import.', error)
-      throw new CatalogDatabaseError('No se pudo consultar el catálogo para evitar importar cartas duplicadas.')
+      throw new CatalogDatabaseError(
+        'No se pudo consultar el catálogo para evitar importar cartas duplicadas.',
+      )
     }
     const rows = (data ?? []) as CatalogCardIdentity[]
     cards.push(...rows)
@@ -691,7 +1316,9 @@ function createCastFilter(
   quantity: CharacterQuantity,
 ) {
   const existingSlugs = new Set(cards.map((card) => card.slug.toLowerCase()))
-  const existingIdentities = new Set(cards.map((card) => castIdentityKey(card.series_name, card.name)))
+  const existingIdentities = new Set(
+    cards.map((card) => castIdentityKey(card.series_name, card.name)),
+  )
   const excluded = new Set(excludeKeys.map((key) => key.toLowerCase()))
   const seen = new Set<string>()
   let skippedExisting = 0
@@ -728,27 +1355,32 @@ async function importFandomCharacters(
   requestedCategory: string | undefined,
   quantity: CharacterQuantity,
   filter: ReturnType<typeof createCastFilter>,
+  source: 'fandom_es' | 'fandom_en',
 ) {
   const host = parseFandomInput(hostInput).host
+  const lang = source === 'fandom_es' ? 'es' : 'en'
   const categories = requestedCategory
     ? [requestedCategory]
     : [
-        'Categoría:Personajes',
-        'Categoría:Personajes_principales',
-        'Categoría:Personajes_secundarios',
-        'Category:Characters',
+        lang === 'es' ? 'Categoría:Personajes' : 'Category:Characters',
+        lang === 'es' ? 'Categoría:Personajes_principales' : 'Category:Main_characters',
+        lang === 'es' ? 'Categoría:Personajes_secundarios' : 'Category:Supporting_characters',
       ]
   const selected: Array<{ pageid: number; title: string; result: CatalogResult }> = []
+  const subdomain = lang === 'es' ? ('es' as const) : null
   for (const category of new Set(categories)) {
-    for await (const member of fandomCategoryMembers(host, category)) {
-      const pageUrl = new URL(`/wiki/${encodeURIComponent(member.title.replace(/ /g, '_'))}`, `https://${host}`)
+    for await (const member of fandomCategoryMembers(host, category, lang, subdomain)) {
+      const pageUrl = new URL(
+        `/wiki/${encodeURIComponent(member.title.replace(/ /g, '_'))}`,
+        `https://${lang === 'es' ? 'es.' : ''}${host}`,
+      )
       const result = makeResult({
         id: String(member.pageid),
         name: member.title,
         series,
         description: '',
         imageUrl: null,
-        source: 'fandom',
+        source,
         sourceUrl: pageUrl.toString(),
         slug: slugify(`${series}-${member.title}`),
       })
@@ -762,7 +1394,12 @@ async function importFandomCharacters(
   const results: CatalogResult[] = []
   for (let offset = 0; offset < selected.length; offset += 50) {
     const pageBatch = selected.slice(offset, offset + 50)
-    const details = await fandomPageDetails(host, pageBatch.map((page) => page.title))
+    const details = await fandomPageDetails(
+      host,
+      pageBatch.map((page) => page.title),
+      lang,
+      subdomain,
+    )
     const byId = new Map(details.map((page) => [page.pageid, page]))
     for (const member of pageBatch) {
       const detail = byId.get(member.pageid)
@@ -782,7 +1419,7 @@ async function collectAniListCharacters(
   animeId: number,
   series: string,
   source: 'anilist' | 'mal',
-  quantity: CharacterQuantity,
+  _quantity: CharacterQuantity,
   filter: ReturnType<typeof createCastFilter>,
 ) {
   const results: CatalogResult[] = []
@@ -802,19 +1439,25 @@ async function collectAniListCharacters(
         variables: { id: animeId, page },
       }),
     })
-    const media = z.object({
-      data: z.object({
-        Media: z.object({
-          characters: z.object({
-            pageInfo: z.object({ hasNextPage: z.boolean() }),
-            edges: z.array(z.object({
-              role: z.string(),
-              node: anilistCharacterSchema,
-            })),
-          }),
-        }).nullable(),
-      }),
-    }).parse(payload).data.Media
+    const media = z
+      .object({
+        data: z.object({
+          Media: z
+            .object({
+              characters: z.object({
+                pageInfo: z.object({ hasNextPage: z.boolean() }),
+                edges: z.array(
+                  z.object({
+                    role: z.string(),
+                    node: anilistCharacterSchema,
+                  }),
+                ),
+              }),
+            })
+            .nullable(),
+        }),
+      })
+      .parse(payload).data.Media
     if (!media) break
     for (const { node } of media.characters.edges) {
       const result = makeResult({
@@ -844,15 +1487,19 @@ async function findAniListAnimeIdByMal(malId: number) {
       variables: { malId },
     }),
   })
-  return z.object({
-    data: z.object({ Media: z.object({ id: z.number() }).nullable() }),
-  }).parse(payload).data.Media?.id ?? null
+  return (
+    z
+      .object({
+        data: z.object({ Media: z.object({ id: z.number() }).nullable() }),
+      })
+      .parse(payload).data.Media?.id ?? null
+  )
 }
 
 async function importJikanFallbackCharacters(
   malId: number,
   series: string,
-  quantity: CharacterQuantity,
+  _quantity: CharacterQuantity,
   filter: ReturnType<typeof createCastFilter>,
 ) {
   const results: CatalogResult[] = []
@@ -866,7 +1513,9 @@ async function importJikanFallbackCharacters(
         name: character.name,
         series,
         description: '',
-        imageUrl: secureUrl(character.images?.webp?.image_url ?? character.images?.jpg?.image_url),
+        imageUrl: secureUrl(
+          character.images?.webp?.image_url ?? character.images?.jpg?.image_url,
+        ),
         source: 'mal',
         sourceUrl: secureUrl(character.url),
         slug: slugify(`${series}-${character.name}`),
@@ -890,7 +1539,16 @@ async function importCast(
   const cards = await loadExistingCardIdentities()
   const filter = createCastFilter(cards, excludeKeys, quantity)
 
-  if (source === 'fandom') return importFandomCharacters(id, series, category, quantity, filter)
+  if (source === 'fandom_es' || source === 'fandom_en') {
+    return importFandomCharacters(
+      id,
+      series,
+      category,
+      quantity,
+      filter,
+      source,
+    )
+  }
 
   if (source === 'tvmaze') {
     const data = tvMazeCastResponseSchema.parse(
@@ -905,8 +1563,10 @@ async function importCast(
         series,
         description: '',
         imageUrl: secureUrl(
-          character?.image?.original ?? character?.image?.medium
-            ?? person.image?.original ?? person.image?.medium,
+          character?.image?.original ??
+            character?.image?.medium ??
+            person.image?.original ??
+            person.image?.medium,
         ),
         source: 'tvmaze',
         sourceUrl: secureUrl(character?.url ?? person.url),
@@ -918,9 +1578,41 @@ async function importCast(
     return filter.result(results)
   }
 
+  if (source === 'giantbomb') {
+    try {
+      const character = await getGiantBombCharacterById(id)
+      if (filter.accept(character)) {
+        return filter.result([character])
+      }
+    } catch {
+      // character not found; fall through
+    }
+    return filter.result([])
+  }
+
+  if (source === 'wikipedia') {
+    const results = await searchWikipedia(id, 'en', 'character')
+    const accepted: CatalogResult[] = []
+    for (const result of results) {
+      if (filter.accept(result)) accepted.push(result)
+      if (filter.isFull(accepted)) break
+    }
+    return filter.result(accepted)
+  }
+
+  if (source === 'theaudiodb') {
+    const artist = await getTheAudioDBArtistById(id)
+    if (artist && filter.accept(artist)) {
+      return filter.result([artist])
+    }
+    return filter.result([])
+  }
+
   if (source === 'mal') {
     const animeId = await findAniListAnimeIdByMal(Number(id))
-    if (animeId !== null) return collectAniListCharacters(animeId, series, 'mal', quantity, filter)
+    if (animeId !== null) {
+      return collectAniListCharacters(animeId, series, 'mal', quantity, filter)
+    }
     return importJikanFallbackCharacters(Number(id), series, quantity, filter)
   }
 
@@ -932,15 +1624,36 @@ export const catalogSearchRouter = Router()
 catalogSearchRouter.get('/catalog/search', requireAdmin, async (request, response) => {
   const parsed = querySchema.safeParse(request.query)
   if (!parsed.success) {
-    response.status(400).json({ error: 'A search term and valid source are required.' })
+    const missing = parsed.error.issues
+      .map((issue) => issue.path.join('.'))
+      .join(', ')
+    response.status(400).json({
+      error: `Parámetros inválidos: ${missing || 'source'}.`,
+      details: parsed.error.issues,
+    })
     return
   }
 
   try {
     const { q, source, type, wiki } = parsed.data
-    if (source === 'fandom') {
-      const wikis = await resolveFandomWikis(q, wiki)
+    if (source === 'fandom_es' || source === 'fandom_en') {
+      if (type === 'character') {
+        const results = await searchFandomSpecificCharacterDirect(q, source, wiki)
+        response.json({ results, wikis: [] })
+        return
+      }
+      const wikis = await resolveFandomWikis(
+        q,
+        wiki,
+        source === 'fandom_es' ? 'es' : 'en',
+      )
       response.json({ results: [], wikis })
+      return
+    }
+    if (source === 'mal' && type === 'character') {
+      response.status(400).json({
+        error: 'MyAnimeList searches series; use AniList to search characters.',
+      })
       return
     }
     if ((source === 'tvmaze' || source === 'mal') && type === 'character') {
@@ -950,7 +1663,7 @@ catalogSearchRouter.get('/catalog/search', requireAdmin, async (request, respons
       })
       return
     }
-    const results = await searchCatalog(q, source, type)
+    const results = await searchCatalog(q, source, type, wiki)
     response.json({ results })
   } catch (error) {
     console.error(`Catalog search failed for source ${parsed.data.source}.`, error)
@@ -968,7 +1681,9 @@ catalogSearchRouter.get('/catalog/search', requireAdmin, async (request, respons
 catalogSearchRouter.post('/catalog/cast', requireAdmin, async (request, response) => {
   const parsed = castImportSchema.safeParse(request.body)
   if (!parsed.success) {
-    response.status(400).json({ error: 'A valid source, series ID, and series name are required.' })
+    response.status(400).json({
+      error: 'A valid source, series ID, and series name are required.',
+    })
     return
   }
 
@@ -978,11 +1693,12 @@ catalogSearchRouter.post('/catalog/cast', requireAdmin, async (request, response
     response.json(result)
   } catch (error) {
     console.error(`Catalog cast import failed for source ${parsed.data.source}.`, error)
-    const status = error instanceof CatalogProviderError
-      ? error.statusCode
-      : error instanceof CatalogDatabaseError
-        ? 500
-        : 502
+    const status =
+      error instanceof CatalogProviderError
+        ? error.statusCode
+        : error instanceof CatalogDatabaseError
+          ? 500
+          : 502
     response.status(status).json({
       error: error instanceof Error ? error.message : 'The selected catalog source failed.',
       details: {

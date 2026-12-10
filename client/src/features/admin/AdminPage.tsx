@@ -20,7 +20,15 @@ type AdminCard = TradingCardData & {
   created_at: string
 }
 
-type CatalogSource = 'anilist' | 'mal' | 'fandom' | 'tvmaze'
+type CatalogSource =
+  | 'anilist'
+  | 'mal'
+  | 'fandom_es'
+  | 'fandom_en'
+  | 'giantbomb'
+  | 'wikipedia'
+  | 'tvmaze'
+  | 'theaudiodb'
 
 type CatalogResult = {
   id: string
@@ -41,6 +49,48 @@ type FandomWikiCandidate = {
   sourceUrl: string
   categoryTitle?: string
 }
+
+type SearchType = 'series' | 'movie' | 'videogame' | 'music_artist' | 'character'
+
+const sourceOptionsByType: Record<SearchType, { value: CatalogSource; label: string }[]> = {
+  series: [
+    { value: 'anilist', label: 'AniList GraphQL' },
+    { value: 'mal', label: 'MyAnimeList API v2' },
+    { value: 'tvmaze', label: 'TVMaze' },
+    { value: 'fandom_es', label: 'Fandom wiki (Español)' },
+    { value: 'fandom_en', label: 'Fandom wiki (Inglés)' },
+  ],
+  movie: [
+    { value: 'fandom_es', label: 'Fandom wiki (Español)' },
+    { value: 'fandom_en', label: 'Fandom wiki (Inglés)' },
+    { value: 'wikipedia', label: 'Wikipedia (ES / EN)' },
+  ],
+  videogame: [
+    { value: 'giantbomb', label: 'Giant Bomb (Personajes)' },
+    { value: 'fandom_en', label: 'Fandom wiki (Inglés)' },
+    { value: 'fandom_es', label: 'Fandom wiki (Español)' },
+    { value: 'wikipedia', label: 'Wikipedia (ES / EN)' },
+  ],
+  music_artist: [
+    { value: 'theaudiodb', label: 'TheAudioDB' },
+    { value: 'wikipedia', label: 'Wikipedia (ES / EN)' },
+  ],
+  character: [
+    { value: 'anilist', label: 'AniList (Personajes)' },
+    { value: 'giantbomb', label: 'Giant Bomb (Personajes)' },
+    { value: 'fandom_en', label: 'Fandom wiki (Inglés)' },
+    { value: 'fandom_es', label: 'Fandom wiki (Español)' },
+    { value: 'wikipedia', label: 'Wikipedia (ES / EN)' },
+  ],
+}
+
+const typeOptions: Array<{ value: SearchType; label: string }> = [
+  { value: 'series', label: 'Serie o anime' },
+  { value: 'movie', label: 'Película' },
+  { value: 'videogame', label: 'Videojuego' },
+  { value: 'music_artist', label: 'Artista musical' },
+  { value: 'character', label: 'Personaje (búsqueda directa)' },
+]
 
 type CastImportStats = {
   series: string
@@ -319,8 +369,8 @@ export function AdminPage() {
   const [cards, setCards] = useState<AdminCard[]>([])
   const [existingSlugs, setExistingSlugs] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState('')
+  const [searchType, setSearchType] = useState<SearchType>('series')
   const [source, setSource] = useState<CatalogSource>('anilist')
-  const [searchType, setSearchType] = useState<'series' | 'character'>('series')
   const [wiki, setWiki] = useState('')
   const [results, setResults] = useState<CatalogResult[]>([])
   const [wikiCandidates, setWikiCandidates] = useState<FandomWikiCandidate[]>([])
@@ -517,8 +567,16 @@ export function AdminPage() {
     setSelectedSeries(null)
     setCastImportStats(null)
     try {
-      const params = new URLSearchParams({ q: query.trim(), source, type: searchType })
-      if (source === 'fandom' && wiki.trim()) params.set('wiki', wiki.trim())
+      const backendType =
+        searchType === 'character' ? 'character' : 'series'
+      const params = new URLSearchParams({
+        q: query.trim(),
+        source,
+        type: source === 'giantbomb' ? 'character' : backendType,
+      })
+      if (source === 'fandom_es' || source === 'fandom_en') {
+        if (wiki.trim()) params.set('wiki', wiki.trim())
+      }
       const response = await apiRequest<{ results: CatalogResult[]; wikis?: FandomWikiCandidate[] }>(
         `/api/catalog/search?${params.toString()}`,
         token,
@@ -670,7 +728,9 @@ export function AdminPage() {
         {
           method: 'POST',
           body: JSON.stringify({
-            source: 'fandom',
+            source: selectedWiki.host.endsWith('.es.') || selectedWiki.host.includes('fandom.es')
+              ? 'fandom_es'
+              : 'fandom_en',
             id: selectedWiki.host,
             series: selectedWiki.series,
             ...(selectedWiki.categoryTitle ? { category: selectedWiki.categoryTitle } : {}),
@@ -1013,11 +1073,24 @@ export function AdminPage() {
               Tipo de búsqueda
               <select
                 className="mt-2 min-h-11 w-full border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none focus:border-violet-300"
-                onChange={(event) => setSearchType(event.target.value as 'series' | 'character')}
+                onChange={(event) => {
+                  const nextType = event.target.value as SearchType
+                  setSearchType(nextType)
+                  const allowed = sourceOptionsByType[nextType]
+                  if (!allowed.some((opt) => opt.value === source)) {
+                    setSource(allowed[0].value)
+                  }
+                  setResults([])
+                  setWikiCandidates([])
+                  setSelectedWiki(null)
+                }}
                 value={searchType}
               >
-                <option value="series">Serie o anime</option>
-                <option disabled={source === 'tvmaze' || source === 'fandom' || source === 'mal'} value="character">Personaje</option>
+                {typeOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="text-[10px] font-black uppercase tracking-wider text-muted">
@@ -1030,30 +1103,28 @@ export function AdminPage() {
                   setResults([])
                   setWikiCandidates([])
                   setSelectedWiki(null)
-                  if (nextSource === 'tvmaze' || nextSource === 'fandom' || nextSource === 'mal') {
-                    setSearchType('series')
-                  }
                 }}
                 value={source}
               >
-                <option value="anilist">AniList GraphQL</option>
-                <option value="mal">MyAnimeList API v2</option>
-                <option value="tvmaze">TVMaze</option>
-                <option value="fandom">Fandom wiki (español)</option>
+                {sourceOptionsByType[searchType].map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </label>
-            {source === 'fandom' && (
-              <label className="text-[10px] font-black uppercase tracking-wider text-muted sm:col-span-2">
-                Subdominio de wiki (opcional)
-                <input
-                  className="mt-2 min-h-11 w-full border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none placeholder:text-muted focus:border-violet-300"
-                  onChange={(event) => setWiki(event.target.value)}
-                  placeholder="Opcional: subdominio, URL de wiki o enlace de Categoría:Personajes"
-                  value={wiki}
-                />
-              </label>
-            )}
           </div>
+          {(source === 'fandom_es' || source === 'fandom_en') && (
+            <label className="text-[10px] font-black uppercase tracking-wider text-muted sm:col-span-2">
+              Subdominio de wiki (opcional)
+              <input
+                className="mt-2 min-h-11 w-full border-2 border-black bg-[#0b0d13] px-3 text-sm font-medium normal-case text-white outline-none placeholder:text-muted focus:border-violet-300"
+                onChange={(event) => setWiki(event.target.value)}
+                placeholder="Opcional: subdominio, URL de wiki o enlace de Categoría:Personajes"
+                value={wiki}
+              />
+            </label>
+          )}
           <div className="mt-4 grid gap-3 border-2 border-black bg-[#0b0d13] p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
             <label className="text-[10px] font-black uppercase tracking-wider text-muted">
               Cantidad de personajes
@@ -1098,9 +1169,12 @@ export function AdminPage() {
           </p>
 
           <p className="mt-3 text-[11px] leading-5 text-muted">
-            AniList permite buscar personajes; MyAnimeList extrae su elenco con AniList y Jikan solo como fallback.
-            TVMaze y Fandom también permiten importar personajes desde una serie.
-            En Fandom se prueban subdominios candidatos y puedes pegar la URL de una wiki o categoría.
+            AniList permite buscar personajes de series y anime. MyAnimeList extrae su elenco con
+            AniList y Jikan como fallback. TVMaze y Fandom también permiten importar personajes desde
+            una serie, película o videojuego. Giant Bomb trae personajes oficiales de videojuegos.
+            Wikipedia cubre personajes ficticios y artistas musicales; TheAudioDB importa cantantes y
+            bandas con su foto oficial. En Fandom se prueban subdominios candidatos y puedes pegar la
+            URL de una wiki o categoría.
           </p>
 
           {wikiCandidates.length > 0 && (
@@ -1134,7 +1208,7 @@ export function AdminPage() {
             </section>
           )}
 
-          {selectedWiki && source === 'fandom' && (
+          {selectedWiki && (source === 'fandom_es' || source === 'fandom_en') && (
             <div className="mt-4 border-2 border-black bg-[#0b0d13] p-4">
               <p className="text-sm font-black">{selectedWiki.name}</p>
               <p className="mt-1 text-xs text-muted">
@@ -1179,7 +1253,7 @@ export function AdminPage() {
               return (
                 <article
                   className={`flex min-w-0 items-center gap-3 border-2 border-black bg-[#0e1119] p-3 ${
-                    searchType === 'series' ? 'cursor-pointer' : ''
+                    searchType !== 'character' ? 'cursor-pointer' : ''
                   }`}
                   key={castKey}
                 >
@@ -1187,7 +1261,7 @@ export function AdminPage() {
                     className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:opacity-100"
                     disabled={searchType !== 'series'}
                     onClick={() => {
-                      if (searchType === 'series') setSelectedSeries(result)
+                      if (searchType !== 'character') setSelectedSeries(result)
                     }}
                     type="button"
                   >
@@ -1212,7 +1286,7 @@ export function AdminPage() {
                         <ExternalLink aria-hidden="true" className="h-4 w-4" />
                       </a>
                     )}
-                    {searchType === 'series' && (
+                    {searchType !== 'character' && (
                       <button
                         aria-label={`Ver y extraer personajes de ${result.name}`}
                         className="flex min-h-9 items-center justify-center gap-1 border-2 border-black bg-panel px-2 text-violet-200 disabled:opacity-50"
@@ -1247,7 +1321,7 @@ export function AdminPage() {
             })}
           </div>
 
-          {selectedSeries && searchType === 'series' && (
+          {selectedSeries && searchType !== 'character' && (
             <section className="mt-4 border-2 border-black bg-[#0b0d13] p-4" aria-label="Detalle de serie seleccionada">
               <div className="flex items-start gap-3">
                 <CatalogImage className="h-20 w-14 shrink-0" src={selectedSeries.imageUrl} />

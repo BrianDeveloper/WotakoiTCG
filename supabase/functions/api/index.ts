@@ -11,6 +11,7 @@ import { minigamesRouter } from './routes/minigames.ts'
 import { profileRouter } from './routes/profile.ts'
 import { adminReportsRouter, reportsRouter } from './routes/reports.ts'
 import { socialRouter } from './routes/social.ts'
+import { notificationsRouter } from './routes/notifications.ts'
 
 const configuredOrigins = (
   Deno.env.get('ALLOWED_ORIGINS') ??
@@ -55,11 +56,12 @@ app.route('/', collectionRouter)
 app.route('/', marketRouter)
 app.route('/', profileRouter)
 app.route('/', socialRouter)
+app.route('/', notificationsRouter)
 app.route('/', adventCalendarRouter)
 app.route('/', minigamesRouter)
 app.route('/admin', adminRouter)
 app.route('/admin', adminReportsRouter)
-app.route('/admin', catalogSearchRouter)
+app.route('/', catalogSearchRouter)
 
 app.onError((err, c) => {
   console.error('Unhandled Edge Function error:', err)
