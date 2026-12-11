@@ -1049,3 +1049,302 @@ adminRouter.patch('/minigames/:gameCode', async (c) => {
 
   return c.json({ minigame: data })
 })
+
+// ── Medal admin routes ──────────────────────────────────────────────
+
+const medalFrameStyleSchema = z.enum(['classic', 'ornate', 'modern'])
+
+const medalInputSchema = z.object({
+  series_name: z.string().trim().min(1).max(120),
+  center_image_url: z.string().url().nullable(),
+  primary_color: z.string().trim().min(1).max(20).default('#7c3aed'),
+  accent_color: z.string().trim().min(1).max(20).default('#fbbf24'),
+  frame_style: medalFrameStyleSchema.default('classic'),
+  unlockable_title_id: z.string().uuid().nullable(),
+})
+
+const medalPatchSchema = medalInputSchema.partial().refine(
+  (value) => Object.keys(value).length > 0,
+  'At least one field is required.',
+)
+
+const milestoneInputSchema = z.object({
+  milestone_pct: z.enum([25, 50, 100] as const),
+  reward_tickets: z.number().int().min(0).max(100).default(0),
+  reward_coins: z.number().int().min(0).max(1_000_000).default(0),
+  title_item_id: z.string().uuid().nullable(),
+})
+
+const milestonesBatchSchema = z.array(milestoneInputSchema)
+
+adminRouter.get('/medals', async (c) => {
+  const { data: medals, error: medalsError } = await supabaseAdmin
+    .from('franchise_medals')
+    .select('id, series_name, center_image_url, primary_color, accent_color, frame_style, unlockable_title_id, created_at, updated_at')
+    .order('series_name')
+
+  if (medalsError) {
+    console.error('Unable to load franchise medals.', medalsError)
+    return c.json({ error: 'Unable to load franchise medals.' }, 500)
+  }
+
+  const franchiseIds = (medals ?? []).map((m) => m.id)
+  const milestonesResult = franchiseIds.length > 0
+    ? await supabaseAdmin
+        .from('franchise_milestones')
+        .select('franchise_id, milestone_pct, reward_tickets, reward_coins, title_item_id')
+        .in('franchise_id', franchiseIds)
+    : { data: [], error: null }
+
+  if (milestonesResult.error) {
+    console.error('Unable to load franchise milestones.', milestonesResult.error)
+    return c.json({ error: 'Unable to load milestones.' }, 500)
+  }
+
+  const milestonesByFranchise = new Map<string, any[]>()
+  for (const ms of milestonesResult.data ?? []) {
+    const list = milestonesByFranchise.get(ms.franchise_id) ?? []
+    list.push(ms)
+    milestonesByFranchise.set(ms.franchise_id, list)
+  }
+
+  return c.json({
+    medals: (medals ?? []).map((medal) => ({
+      ...medal,
+      milestones: milestonesByFranchise.get(medal.id) ?? [],
+    })),
+  })
+})
+
+adminRouter.post('/medals', async (c) => {
+  const parsed = medalInputSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) {
+    return c.json({ error: 'Datos de medalla inválidos.', details: parsed.error.flatten() }, 400)
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('franchise_medals')
+    .insert(parsed.data)
+    .select()
+    .single()
+
+  if (error) {
+    if (error.code === '23505') {
+      return c.json({ error: 'Ya existe una medalla para esta franquicia.' }, 409)
+    }
+    console.error('Unable to create franchise medal.', error)
+    return c.json({ error: 'Unable to create franchise medal.' }, 500)
+  }
+  return c.json({ medal: data }, 201)
+})
+
+adminRouter.patch('/medals/:id', async (c) => {
+  const id = z.string().uuid().safeParse(c.req.param('id'))
+  const parsed = medalPatchSchema.safeParse(await c.req.json().catch(() => null))
+  if (!id.success || !parsed.success) {
+    return c.json({ error: 'Datos de actualización de medalla inválidos.' }, 400)
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('franchise_medals')
+    .update(parsed.data)
+    .eq('id', id.data)
+    .select()
+    .maybeSingle()
+
+  if (error) {
+    console.error('Unable to update franchise medal.', error)
+    return c.json({ error: 'Unable to update franchise medal.' }, 500)
+  }
+  if (!data) {
+    return c.json({ error: 'Medalla no encontrada.' }, 404)
+  }
+  return c.json({ medal: data })
+})
+
+adminRouter.delete('/medals/:id', async (c) => {
+  const id = z.string().uuid().safeParse(c.req.param('id'))
+  if (!id.success) {
+    return c.json({ error: 'ID de medalla inválido.' }, 400)
+  }
+
+  const { error } = await supabaseAdmin
+    .from('franchise_medals')
+    .delete()
+    .eq('id', id.data)
+
+  if (error) {
+    console.error('Unable to delete franchise medal.', error)
+    return c.json({ error: 'Unable to delete franchise medal.' }, 500)
+  }
+  return c.json({ deleted: true })
+})
+
+adminRouter.get('/medals/:id/milestones', async (c) => {
+  const id = z.string().uuid().safeParse(c.req.param('id'))
+  if (!id.success) {
+    return c.json({ error: 'ID de medalla inválido.' }, 400)
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('franchise_milestones')
+    .select('id, franchise_id, milestone_pct, reward_tickets, reward_coins, title_item_id')
+    .eq('franchise_id', id.data)
+    .order('milestone_pct')
+
+  if (error) {
+    console.error('Unable to load milestones.', error)
+    return c.json({ error: 'Unable to load milestones.' }, 500)
+  }
+  return c.json({ milestones: data ?? [] })
+})
+
+adminRouter.patch('/medals/:id/milestones', async (c) => {
+  const id = z.string().uuid().safeParse(c.req.param('id'))
+  const parsed = milestonesBatchSchema.safeParse(await c.req.json().catch(() => null))
+  if (!id.success || !parsed.success) {
+    return c.json({ error: 'Datos de hitos inválidos.' }, 400)
+  }
+
+  const { error: deleteError } = await supabaseAdmin
+    .from('franchise_milestones')
+    .delete()
+    .eq('franchise_id', id.data)
+
+  if (deleteError) {
+    console.error('Unable to replace milestones.', deleteError)
+    return c.json({ error: 'Unable to replace milestones.' }, 500)
+  }
+
+  if (parsed.data.length > 0) {
+    const { error: insertError } = await supabaseAdmin
+      .from('franchise_milestones')
+      .insert(parsed.data.map((ms) => ({ ...ms, franchise_id: id.data })))
+
+    if (insertError) {
+      console.error('Unable to insert milestones.', insertError)
+      return c.json({ error: 'Unable to insert milestones.' }, 500)
+    }
+  }
+
+  return c.json({ saved: true })
+})
+
+adminRouter.get('/items', async (c) => {
+  const { data, error } = await supabaseAdmin
+    .from('profile_items')
+    .select('id, item_type, slug, name, description, display_text, image_url, color, is_active')
+    .order('item_type', { ascending: true })
+    .order('name', { ascending: true })
+
+  if (error) {
+    console.error('Unable to load profile items.', error)
+    return c.json({ error: 'Unable to load profile items.' }, 500)
+  }
+  return c.json({ items: data ?? [] })
+})
+
+const assignMedalSchema = z.object({
+  franchise_id: z.string().uuid(),
+})
+
+adminRouter.get('/users/:userId/medals', async (c) => {
+  const userId = z.string().uuid().safeParse(c.req.param('userId'))
+  if (!userId.success) {
+    return c.json({ error: 'ID de usuario inválido.' }, 400)
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('user_franchise_medals')
+    .select(`
+      franchise_id,
+      medal_earned,
+      medal_earned_at,
+      franchise:franchise_medals(id, series_name, center_image_url, primary_color, accent_color, frame_style, unlockable_title_id)
+    `)
+    .eq('user_id', userId.data)
+    .order('series_name', { foreignTable: 'franchise_medals' })
+
+  if (error) {
+    console.error('Unable to load user medals.', error)
+    return c.json({ error: 'Unable to load user medals.' }, 500)
+  }
+  return c.json({ medals: data ?? [] })
+})
+
+adminRouter.post('/users/:userId/medals', async (c) => {
+  const userId = z.string().uuid().safeParse(c.req.param('userId'))
+  const parsed = assignMedalSchema.safeParse(await c.req.json().catch(() => null))
+  if (!userId.success || !parsed.success) {
+    return c.json({ error: 'Datos de asignación de medalla inválidos.' }, 400)
+  }
+
+  const [profileCheck, medalCheck, existingCheck] = await Promise.all([
+    supabaseAdmin.from('profiles').select('id').eq('id', userId.data).maybeSingle(),
+    supabaseAdmin.from('franchise_medals').select('id').eq('id', parsed.data.franchise_id).maybeSingle(),
+    supabaseAdmin.from('user_franchise_medals').select('id').eq('user_id', userId.data).eq('franchise_id', parsed.data.franchise_id).maybeSingle(),
+  ])
+
+  if (profileCheck.error || medalCheck.error) {
+    console.error('Unable to validate medal assignment.', profileCheck.error ?? medalCheck.error)
+    return c.json({ error: 'Unable to validate medal assignment.' }, 500)
+  }
+  if (!profileCheck.data) {
+    return c.json({ error: 'Usuario no encontrado.' }, 404)
+  }
+  if (!medalCheck.data) {
+    return c.json({ error: 'Medalla no encontrada.' }, 404)
+  }
+  if (existingCheck.data) {
+    return c.json({ error: 'El usuario ya posee esta medalla.' }, 409)
+  }
+
+  const { error: insertError } = await supabaseAdmin
+    .from('user_franchise_medals')
+    .insert({ user_id: userId.data, franchise_id: parsed.data.franchise_id, medal_earned: true, medal_earned_at: new Date().toISOString() })
+
+  if (insertError) {
+    console.error('Unable to assign medal.', insertError)
+    return c.json({ error: 'Unable to assign medal.' }, 500)
+  }
+  return c.json({ assigned: true, user_id: userId.data, franchise_id: parsed.data.franchise_id }, 201)
+})
+
+adminRouter.delete('/users/:userId/medals/:medalId', async (c) => {
+  const userId = z.string().uuid().safeParse(c.req.param('userId'))
+  const medalId = z.string().uuid().safeParse(c.req.param('medalId'))
+  if (!userId.success || !medalId.success) {
+    return c.json({ error: 'IDs inválidos.' }, 400)
+  }
+
+  const { error } = await supabaseAdmin
+    .from('user_franchise_medals')
+    .delete()
+    .eq('user_id', userId.data)
+    .eq('franchise_id', medalId.data)
+
+  if (error) {
+    console.error('Unable to remove medal.', error)
+    return c.json({ error: 'Unable to remove medal.' }, 500)
+  }
+  return c.json({ removed: true })
+})
+
+adminRouter.get('/franchises', async (c) => {
+  const { data, error } = await supabaseAdmin
+    .from('cards')
+    .select('series_name')
+    .eq('is_active', true)
+
+  if (error) {
+    console.error('Unable to load franchises.', error)
+    return c.json({ error: 'Unable to load franchises.' }, 500)
+  }
+
+  const franchises = Array.from(
+    new Set((data ?? []).map((row) => row.series_name).filter(Boolean)),
+  ).sort((a, b) => a.localeCompare(b, 'es'))
+
+  return c.json({ franchises })
+})
+

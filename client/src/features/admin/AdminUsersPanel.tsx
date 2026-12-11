@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Check, Gift, LoaderCircle, RefreshCw, Search, ShieldCheck, UserRound, Users, X } from 'lucide-react'
+import { ArrowLeft, Check, Gift, LoaderCircle, Medal, Minus, RefreshCw, Search, ShieldCheck, UserRound, Users, X } from 'lucide-react'
 import type { CardRarity, TradingCardData } from '../../components/cards/TradingCard'
+import { MedalBadge } from '../../components/MedalBadge'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
 import { CollapsibleAdminSection } from './CollapsibleAdminSection'
@@ -15,6 +16,23 @@ type AdminUserRow = {
   cards_count: number
   tickets: number
   coins: number
+}
+
+type FranchiseMedal = {
+  id: string
+  series_name: string
+  center_image_url: string | null
+  primary_color: string
+  accent_color: string
+  frame_style: string
+  unlockable_title_id: string | null
+}
+
+type UserMedal = {
+  franchise_id: string
+  medal_earned: boolean
+  medal_earned_at: string | null
+  franchise: FranchiseMedal
 }
 
 const rarityBadge: Record<CardRarity, { short: string; className: string }> = {
@@ -50,6 +68,14 @@ export function AdminUsersPanel({
   const [quantity, setQuantity] = useState(1)
   const [granting, setGranting] = useState(false)
 
+  // Medal management state
+  const [selectedUserForMedals, setSelectedUserForMedals] = useState<AdminUserRow | null>(null)
+  const [userMedals, setUserMedals] = useState<UserMedal[]>([])
+  const [availableMedals, setAvailableMedals] = useState<FranchiseMedal[]>([])
+  const [medalsLoading, setMedalsLoading] = useState(false)
+  const [assigningMedal, setAssigningMedal] = useState(false)
+  const [medalToAssign, setMedalToAssign] = useState<string | null>(null)
+
   const loadUsers = useCallback(async () => {
     setLoading(true)
     setError('')
@@ -64,11 +90,46 @@ export function AdminUsersPanel({
     }
   }, [token])
 
+  const loadAvailableMedals = useCallback(async () => {
+    try {
+      const response = await apiRequest<{ medals: FranchiseMedal[] }>('/api/admin/medals', token)
+      setAvailableMedals(response.medals)
+    } catch (loadError) {
+      console.error('Unable to load available medals.', loadError)
+    }
+  }, [token])
+
+  const loadUserMedals = useCallback(async (userId: string) => {
+    setMedalsLoading(true)
+    try {
+      const response = await apiRequest<{ medals: UserMedal[] }>(
+        `/api/admin/users/${userId}/medals`,
+        token,
+      )
+      setUserMedals(response.medals)
+    } catch (loadError) {
+      console.error('Unable to load user medals.', loadError)
+      setUserMedals([])
+    } finally {
+      setMedalsLoading(false)
+    }
+  }, [token])
+
   useEffect(() => {
     if (open && !loadedOnce && !loading) {
       void Promise.resolve().then(loadUsers)
     }
   }, [loadUsers, loadedOnce, loading, open])
+
+  useEffect(() => {
+    if (selectedUserForMedals) {
+      void loadUserMedals(selectedUserForMedals.id)
+    }
+  }, [selectedUserForMedals, loadUserMedals])
+
+  useEffect(() => {
+    void loadAvailableMedals()
+  }, [loadAvailableMedals])
 
   const filteredUsers = useMemo(() => {
     const clean = query.trim().toLocaleLowerCase()
@@ -94,12 +155,18 @@ export function AdminUsersPanel({
       .slice(0, 60)
   }, [cardQuery, cardRarity, cards])
 
+  const userMedalIds = useMemo(() => new Set(userMedals.map((m) => m.franchise_id)), [userMedals])
+
   const openGrantModal = (user: AdminUserRow) => {
     setSelectedUser(user)
     setCardQuery('')
     setCardRarity('all')
     setSelectedCardIds(new Set())
     setQuantity(1)
+  }
+
+  const openMedalModal = (user: AdminUserRow) => {
+    setSelectedUserForMedals(user)
   }
 
   const toggleCardSelection = (cardId: string) => {
@@ -146,6 +213,48 @@ export function AdminUsersPanel({
     }
   }
 
+  const assignMedal = async (franchiseId: string) => {
+    if (!selectedUserForMedals) return
+    setAssigningMedal(true)
+    try {
+      await apiRequest(
+        `/api/admin/users/${selectedUserForMedals.id}/medals`,
+        token,
+        {
+          method: 'POST',
+          body: JSON.stringify({ franchise_id: franchiseId }),
+        },
+      )
+      showToast('Medalla asignada.')
+      setMedalToAssign(null)
+      void loadUserMedals(selectedUserForMedals.id)
+    } catch (assignError) {
+      showToast(
+        assignError instanceof Error ? assignError.message : 'No se pudo asignar la medalla.',
+      )
+    } finally {
+      setAssigningMedal(false)
+    }
+  }
+
+  const removeMedal = async (franchiseId: string) => {
+    if (!selectedUserForMedals) return
+    if (!window.confirm('¿Quitar esta medalla al usuario?')) return
+    try {
+      await apiRequest(
+        `/api/admin/users/${selectedUserForMedals.id}/medals/${franchiseId}`,
+        token,
+        { method: 'DELETE' },
+      )
+      showToast('Medalla quitada.')
+      void loadUserMedals(selectedUserForMedals.id)
+    } catch (removeError) {
+      showToast(
+        removeError instanceof Error ? removeError.message : 'No se pudo quitar la medalla.',
+      )
+    }
+  }
+
   return (
     <>
       <CollapsibleAdminSection
@@ -154,7 +263,7 @@ export function AdminUsersPanel({
         id="admin-users"
         onToggle={onToggle}
         open={open}
-        subtitle="Consulta los usuarios registrados y asigna cartas personalizadas o de catálogo a su colección."
+        subtitle="Consulta los usuarios registrados y asigna cartas o medallas a su colección."
         title="Usuarios y asignación"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -248,14 +357,27 @@ export function AdminUsersPanel({
                       {user.tickets} tickets · {user.coins} monedas
                     </span>
                   </div>
-                  <button
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border-2 border-black bg-emerald-200 px-3 text-xs font-black uppercase text-ink shadow-[0_2px_0_#000] hover:brightness-95"
-                    onClick={() => openGrantModal(user)}
-                    type="button"
-                  >
-                    <Gift aria-hidden="true" className="h-3.5 w-3.5" />
-                    Dar carta
-                  </button>
+                  <div className="flex gap-1.5">
+                    <button
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border-2 border-black bg-emerald-200 px-3 text-xs font-black uppercase text-ink shadow-[0_2px_0_#000] hover:brightness-95"
+                      onClick={() => openGrantModal(user)}
+                      type="button"
+                    >
+                      <Gift aria-hidden="true" className="h-3.5 w-3.5" />
+                      Dar carta
+                    </button>
+                    <button
+                      className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border-2 border-black px-3 text-xs font-black uppercase shadow-[0_2px_0_#000] ${
+                        availableMedals.length === 0 ? 'bg-[#171c2b] text-muted cursor-not-allowed' : 'bg-violet-300 text-ink hover:bg-violet-200'
+                      }`}
+                      disabled={availableMedals.length === 0}
+                      onClick={() => openMedalModal(user)}
+                      type="button"
+                    >
+                      <Medal aria-hidden="true" className="h-3.5 w-3.5" />
+                      Medallas
+                    </button>
+                  </div>
                 </div>
               </article>
             ))}
@@ -417,6 +539,138 @@ export function AdminUsersPanel({
                     {granting ? 'Asignando...' : 'Asignar cartas'}
                   </button>
                 </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {selectedUserForMedals && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/80 p-3 sm:p-6"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !assigningMedal) setSelectedUserForMedals(null)
+          }}
+        >
+          <section
+            aria-labelledby="user-medals-title"
+            aria-modal="true"
+            className="my-auto w-full max-w-3xl overflow-y-auto rounded-2xl border-2 border-black bg-panel shadow-[0_8px_0_#000] sm:p-6"
+            role="dialog"
+          >
+            <header className="flex items-center justify-between gap-3 mb-4 border-b-2 border-black pb-3">
+              <div>
+                <button
+                  aria-label="Volver a usuarios"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border-2 border-black bg-[#0b0d13] px-3 text-xs font-black uppercase text-muted hover:text-white"
+                  onClick={() => setSelectedUserForMedals(null)}
+                  type="button"
+                >
+                  <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+                  Volver
+                </button>
+                <p className="mt-1 text-[10px] font-black uppercase tracking-[0.2em] text-violet-200">
+                  Medallas de @{selectedUserForMedals.handle}
+                </p>
+                <h3 className="font-display text-xl font-black uppercase text-white" id="user-medals-title">
+                  {selectedUserForMedals.display_name}
+                </h3>
+              </div>
+              {medalsLoading && (
+                <LoaderCircle aria-hidden="true" className="h-5 w-5 animate-spin text-violet-200" />
+              )}
+            </header>
+
+            <div className="grid gap-4">
+              {/* Medallas actuales del usuario */}
+              <div>
+                <p className="mb-3 text-[10px] font-black uppercase tracking-wider text-muted">
+                  Medallas asignadas ({userMedals.length})
+                </p>
+                {userMedals.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-black bg-[#0b0d13] p-4 text-center text-xs text-muted">
+                    Este usuario no tiene medallas asignadas.
+                  </p>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {userMedals.map((userMedal) => {
+                      const f = userMedal.franchise
+                      return (
+                        <article
+                          className="flex flex-col overflow-hidden rounded-xl border-2 border-black bg-[#0e1119] shadow-[0_4px_0_#000]"
+                          key={f.id}
+                        >
+                          <div className="p-3">
+                            <div className="flex items-center justify-between gap-2 mb-2">
+                              <h4 className="truncate font-bold text-white">{f.series_name}</h4>
+                              <button
+                                className="shrink-0 grid h-7 w-7 place-items-center rounded-lg border-2 border-black bg-[#0b0d13] text-rose-200 hover:bg-rose-300 hover:text-ink"
+                                onClick={() => void removeMedal(f.id)}
+                                title="Quitar medalla"
+                                type="button"
+                              >
+                                <Minus aria-hidden="true" className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <MedalBadge
+                              seriesName={f.series_name}
+                              centerImageUrl={f.center_image_url}
+                              primaryColor={f.primary_color}
+                              accentColor={f.accent_color}
+                              frameStyle={f.frame_style as 'classic' | 'ornate' | 'modern'}
+                              size="md"
+                              earned={userMedal.medal_earned}
+                            />
+                            <div className="mt-2 text-[10px] text-muted">
+                              {userMedal.medal_earned_at
+                                ? `Ganada: ${new Date(userMedal.medal_earned_at).toLocaleDateString('es-ES')}`
+                                : 'Sin fecha'}
+                            </div>
+                          </div>
+                        </article>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Asignar nueva medalla */}
+              <div>
+                <p className="mb-3 text-[10px] font-black uppercase tracking-wider text-muted">
+                  Asignar nueva medalla
+                </p>
+                <div className="rounded-xl border-2 border-black bg-[#0b0d13] p-4">
+                  <div className="flex flex-wrap gap-2">
+                    <select
+                      className="min-h-10 flex-1 rounded-xl border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-white outline-none focus:border-violet-300"
+                      disabled={assigningMedal}
+                      onChange={(event) => setMedalToAssign(event.target.value || null)}
+                      value={medalToAssign ?? ''}
+                    >
+                      <option value="">Seleccionar medalla</option>
+                      {availableMedals.filter((m) => !userMedalIds.has(m.id)).map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.series_name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      className="min-h-10 rounded-xl border-2 border-black bg-violet-300 px-4 text-xs font-black uppercase text-ink shadow-[0_3px_0_#000] disabled:opacity-50 disabled:cursor-not-allowed"
+                      disabled={assigningMedal || !medalToAssign}
+                      onClick={() => {
+                        if (medalToAssign) void assignMedal(medalToAssign)
+                      }}
+                      type="button"
+                    >
+                      {assigningMedal ? 'Asignando...' : 'Asignar'}
+                    </button>
+                  </div>
+                </div>
+                {availableMedals.length === 0 && (
+                  <p className="mt-2 text-[10px] text-muted">
+                    No hay medallas configuradas. Crea medallas en la sección de Medallas primero.
+                  </p>
+                )}
               </div>
             </div>
           </section>

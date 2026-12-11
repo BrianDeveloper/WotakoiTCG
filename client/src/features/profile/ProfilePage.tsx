@@ -3,6 +3,7 @@ import { CalendarDays, ImagePlus, Link2, LoaderCircle, Pencil, Save, Upload, Use
 import { useAuth } from '../../auth/useAuth'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
 import { CardSelectionModal } from '../../components/CardSelectionModal'
+import { MedalBadge } from '../../components/MedalBadge'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
 
@@ -37,6 +38,25 @@ type ProfileResponse = {
   }
   topCard: SelectableCard | null
   selectableCards: SelectableCard[]
+  equipped: Array<{
+    itemType: 'title' | 'avatar_frame' | 'card_frame'
+    itemId: string
+    name: string
+    displayText: string | null
+    imageUrl: string | null
+    color: string
+  }>
+  medals: Array<{
+    franchiseId: string
+    seriesName: string
+    centerImageUrl: string | null
+    primaryColor: string
+    accentColor: string
+    frameStyle: string
+    unlockableTitleId: string | null
+    earned: boolean
+    earnedAt: string | null
+  }>
 }
 
 type ProfileImageTarget = 'avatar' | 'banner'
@@ -363,6 +383,11 @@ export function ProfilePage() {
                 {data.profile.display_name}
               </h1>
               <p className="mt-1 truncate text-xs font-bold text-violet-200">@{data.profile.handle}</p>
+              {data.equipped?.some((item) => item.itemType === 'title') && (
+                <p className="mt-1 truncate text-[10px] font-black text-amber-200">
+                  «{data.equipped.find((item) => item.itemType === 'title')?.displayText}»
+                </p>
+              )}
             </div>
           </div>
           <button
@@ -517,6 +542,33 @@ export function ProfilePage() {
                     <ImagePlus aria-hidden="true" className="mx-auto mb-2 h-6 w-6 text-violet-200" />
                     Elige una carta de tu colección
                   </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border-2 border-black bg-panel p-4 shadow-[0_5px_0_#000]">
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-violet-200">Medallas</p>
+            <h2 className="mt-1 font-display text-xl font-black uppercase">Colección de medallas</h2>
+            <div className="mt-4 flex gap-3">
+              {data.medals?.length && data.medals.some((m) => m.earned) ? (
+                data.medals
+                  .filter((m) => m.earned)
+                  .map((medal) => (
+                    <MedalBadge
+                      key={medal.franchiseId}
+                      seriesName={medal.seriesName}
+                      centerImageUrl={medal.centerImageUrl}
+                      primaryColor={medal.primaryColor}
+                      accentColor={medal.accentColor}
+                      frameStyle={medal.frameStyle as 'classic' | 'ornate' | 'modern'}
+                      size="sm"
+                      earned
+                    />
+                  ))
+              ) : (
+                <div className="flex items-center justify-center rounded-xl border-2 border-dashed border-black bg-[#0e1119] px-4 py-3 text-center text-xs font-bold text-muted">
+                  Todavía no has ganado medallas. Completa franquicias al 100 % para desbloquearlas.
                 </div>
               )}
             </div>

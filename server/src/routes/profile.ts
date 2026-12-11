@@ -31,6 +31,8 @@ profileRouter.get('/profile/me', async (_request, response) => {
     profile,
     collection,
     friendships,
+    equippedItems,
+    userMedals,
   ] = await Promise.all([
     supabaseAdmin
       .from('profiles')
@@ -48,8 +50,25 @@ profileRouter.get('/profile/me', async (_request, response) => {
       .select('user_low', { count: 'exact', head: true })
       .eq('status', 'accepted')
       .or(`user_low.eq.${userId},user_high.eq.${userId}`),
+    supabaseAdmin
+      .from('user_equipped_profile_items')
+      .select(`
+        item_type,
+        item_id,
+        item:profile_items(id, name, display_text, image_url, color, item_type)
+      `)
+      .eq('user_id', userId),
+    supabaseAdmin
+      .from('user_franchise_medals')
+      .select(`
+        franchise_id,
+        medal_earned,
+        medal_earned_at,
+        franchise:franchise_medals(id, series_name, center_image_url, primary_color, accent_color, frame_style, unlockable_title_id)
+      `)
+      .eq('user_id', userId),
   ])
-  const errors = [profile.error, collection.error, friendships.error].filter(Boolean)
+  const errors = [profile.error, collection.error, friendships.error, equippedItems.error, userMedals.error].filter(Boolean)
   if (errors.length > 0) {
     console.error('Unable to load user profile.', errors)
     response.status(500).json({ error: 'Unable to load the profile.' })
@@ -82,6 +101,33 @@ profileRouter.get('/profile/me', async (_request, response) => {
   }, {})
   const topCard = selectableCards.find((card) => card.id === profileData.top_card_id) ?? null
 
+  const equipped = (equippedItems.data ?? []).map((row) => {
+    const item = Array.isArray(row.item) ? row.item[0] : row.item
+    return {
+      itemType: row.item_type,
+      itemId: row.item_id,
+      name: item?.name ?? '',
+      displayText: item?.display_text ?? null,
+      imageUrl: item?.image_url ?? null,
+      color: item?.color ?? '#7c3aed',
+    }
+  })
+
+  const medals = (userMedals.data ?? []).map((row) => {
+    const franchise = Array.isArray(row.franchise) ? row.franchise[0] : row.franchise
+    return {
+      franchiseId: row.franchise_id,
+      seriesName: franchise?.series_name ?? '',
+      centerImageUrl: franchise?.center_image_url ?? null,
+      primaryColor: franchise?.primary_color ?? '#7c3aed',
+      accentColor: franchise?.accent_color ?? '#fbbf24',
+      frameStyle: franchise?.frame_style ?? 'classic',
+      unlockableTitleId: franchise?.unlockable_title_id ?? null,
+      earned: row.medal_earned ?? false,
+      earnedAt: row.medal_earned_at ?? null,
+    }
+  })
+
   response.json({
     profile: profileData,
     stats: {
@@ -91,6 +137,8 @@ profileRouter.get('/profile/me', async (_request, response) => {
     },
     topCard,
     selectableCards,
+    equipped,
+    medals,
   })
 })
 
@@ -196,10 +244,34 @@ profileRouter.get('/users/:id/summary', requireUser, async (request, response) =
     return
   }
 
-  const p = profile.data
-  const privacy = p.profile_privacy ?? 'public'
+  const p = profile.data as { profile_privacy?: string | null; [key: string]: unknown }
+  const privacy = (p.profile_privacy ?? 'public') as string
   const isOwner = viewerId === targetId
   const canView = isOwner || privacy === 'public' || (privacy === 'friends_only' && Boolean(isFriend.count))
+
+  const [equippedItems, userMedals] = await Promise.all([
+    canView
+      ? supabaseAdmin
+          .from('user_equipped_profile_items')
+          .select(`
+            item_type,
+            item_id,
+            item:profile_items(id, name, display_text, image_url, color, item_type)
+          `)
+          .eq('user_id', targetId)
+      : Promise.resolve({ data: null, error: null }),
+    canView
+      ? supabaseAdmin
+          .from('user_franchise_medals')
+          .select(`
+            franchise_id,
+            medal_earned,
+            medal_earned_at,
+            franchise:franchise_medals(id, series_name, center_image_url, primary_color, accent_color, frame_style, unlockable_title_id)
+          `)
+          .eq('user_id', targetId)
+      : Promise.resolve({ data: null, error: null }),
+  ])
 
   const summary: Record<string, unknown> = {
     id: p.id,
@@ -250,6 +322,35 @@ profileRouter.get('/users/:id/summary', requireUser, async (request, response) =
       const card = Array.isArray(topCard.data.card) ? topCard.data.card[0] : topCard.data.card
       summary['top_card'] = card ?? null
     }
+
+    const equipped = (equippedItems.data ?? []).map((row) => {
+      const item = Array.isArray(row.item) ? row.item[0] : row.item
+      return {
+        itemType: row.item_type,
+        itemId: row.item_id,
+        name: item?.name ?? '',
+        displayText: item?.display_text ?? null,
+        imageUrl: item?.image_url ?? null,
+        color: item?.color ?? '#7c3aed',
+      }
+    })
+    summary['equipped'] = equipped
+
+    const medals = (userMedals.data ?? []).map((row) => {
+      const franchise = Array.isArray(row.franchise) ? row.franchise[0] : row.franchise
+      return {
+        franchiseId: row.franchise_id,
+        seriesName: franchise?.series_name ?? '',
+        centerImageUrl: franchise?.center_image_url ?? null,
+        primaryColor: franchise?.primary_color ?? '#7c3aed',
+        accentColor: franchise?.accent_color ?? '#fbbf24',
+        frameStyle: franchise?.frame_style ?? 'classic',
+        unlockableTitleId: franchise?.unlockable_title_id ?? null,
+        earned: row.medal_earned ?? false,
+        earnedAt: row.medal_earned_at ?? null,
+      }
+    })
+    summary['medals'] = medals
   } else {
     summary['about_me'] = null
     summary['top_card_id'] = null

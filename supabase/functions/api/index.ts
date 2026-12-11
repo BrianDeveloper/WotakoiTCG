@@ -6,7 +6,9 @@ import { adminRouter } from './routes/admin.ts'
 import { catalogSearchRouter } from './routes/catalogSearch.ts'
 import { collectionRouter } from './routes/collection.ts'
 import { homeRouter } from './routes/home.ts'
+import { inventoryRouter } from './routes/inventory.ts'
 import { marketRouter } from './routes/market.ts'
+import { medalsRouter } from './routes/medals.ts'
 import { minigamesRouter } from './routes/minigames.ts'
 import { profileRouter } from './routes/profile.ts'
 import { adminReportsRouter, reportsRouter } from './routes/reports.ts'
@@ -53,6 +55,8 @@ app.get('/health', (c) => {
 app.route('/', reportsRouter)
 app.route('/', homeRouter)
 app.route('/', collectionRouter)
+app.route('/', inventoryRouter)
+app.route('/', medalsRouter)
 app.route('/', marketRouter)
 app.route('/', profileRouter)
 app.route('/', socialRouter)

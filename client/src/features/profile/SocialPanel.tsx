@@ -4,6 +4,7 @@ import type { CardRarity, TradingCardData } from '../../components/cards/Trading
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
 import { CardSelectionModal } from '../../components/CardSelectionModal'
+import { MedalBadge } from '../../components/MedalBadge'
 
 type SocialUser = {
   id: string
@@ -70,6 +71,25 @@ type ProfileSummary = {
   collection_by_rarity: Record<string, number> | null
   top_card: TradingCardData | null
   friends_count: number | null
+  equipped: Array<{
+    itemType: string
+    itemId: string
+    name: string
+    displayText: string | null
+    imageUrl: string | null
+    color: string
+  }>
+  medals: Array<{
+    franchiseId: string
+    seriesName: string
+    centerImageUrl: string | null
+    primaryColor: string
+    accentColor: string
+    frameStyle: string
+    unlockableTitleId: string | null
+    earned: boolean
+    earnedAt: string | null
+  }>
 }
 
 const rarityNames: Record<CardRarity, string> = {
@@ -185,6 +205,11 @@ function ProfileSummaryModal({
               {canView && summary?.about_me && (
                 <p className="mt-2 text-xs leading-5 text-muted">{summary.about_me}</p>
               )}
+              {canView && summary?.equipped?.some((item) => item.itemType === 'title') && (
+                <p className="mt-1 truncate text-[10px] font-black text-amber-200">
+                  «{summary.equipped.find((item) => item.itemType === 'title')?.displayText}»
+                </p>
+              )}
               {!canView && (
                 <p className="mt-2 text-xs text-muted">
                   Este perfil es privado y no comparte su colección.
@@ -250,6 +275,32 @@ function ProfileSummaryModal({
                 ) : (
                   <p className="text-xs text-muted">Sin carta destacada.</p>
                 )}
+              </section>
+
+              <section className="rounded-xl border-2 border-black bg-[#0e1119] p-3 shadow-[0_3px_0_#000]">
+                <p className="text-[9px] font-black uppercase tracking-wider text-muted mb-2">
+                  Medallas
+                </p>
+                <div className="flex gap-2">
+                  {summary.medals?.filter((m) => m.earned).map((medal) => (
+                    <MedalBadge
+                      key={medal.franchiseId}
+                      seriesName={medal.seriesName}
+                      centerImageUrl={medal.centerImageUrl}
+                      primaryColor={medal.primaryColor}
+                      accentColor={medal.accentColor}
+                      frameStyle={medal.frameStyle as 'classic' | 'ornate' | 'modern'}
+                      size="sm"
+                      earned
+                    />
+                  ))}
+                  {summary.medals?.length && !summary.medals.some((m) => m.earned) && (
+                    <div className="text-[10px] text-muted">Sin medallas ganadas.</div>
+                  )}
+                  {!summary.medals?.length && (
+                    <div className="text-[10px] text-muted">Sin medallas ganadas.</div>
+                  )}
+                </div>
               </section>
             </div>
           )}

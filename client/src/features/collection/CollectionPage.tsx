@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   ArrowLeft,
+  Award,
   BarChart3,
   BookOpen,
   Layers3,
@@ -53,7 +54,30 @@ type CustomAlbum = {
   updatedAt: string
 }
 
-type CollectionTab = 'showcase' | 'stats' | 'collection' | 'albums' | 'friends'
+type ProfileItem = {
+  id: string
+  itemType: 'title' | 'avatar_frame' | 'card_frame'
+  name: string
+  description: string
+  displayText: string | null
+  imageUrl: string | null
+  color: string
+  isActive: boolean
+  isEquipped: boolean
+  acquiredAt: string
+  acquiredVia: string
+}
+
+type EquippedItem = {
+  itemType: 'title' | 'avatar_frame' | 'card_frame'
+  itemId: string
+  name: string
+  displayText: string | null
+  imageUrl: string | null
+  color: string
+}
+
+type CollectionTab = 'showcase' | 'stats' | 'collection' | 'albums' | 'inventory' | 'friends'
 type InventoryFilter = 'all' | 'tradeable' | 'untradeable' | 'duplicates' | 'favorites'
 type SortOption = 'newest' | 'oldest' | 'name' | 'series' | 'rarity' | 'copies'
 
@@ -89,6 +113,11 @@ export function CollectionPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
+  // Inventory state
+  const [inventoryItems, setInventoryItems] = useState<ProfileItem[]>([])
+  const [equippedItems, setEquippedItems] = useState<EquippedItem[]>([])
+  const [equipping, setEquipping] = useState<string | null>(null)
+
   // Navigation
   const [activeTab, setActiveTab] = useState<CollectionTab>('collection')
   const [activeAlbumView, setActiveAlbumView] = useState<ActiveAlbumView>(null)
@@ -100,6 +129,10 @@ export function CollectionPage() {
   const [selectedRarities, setSelectedRarities] = useState<Set<CardRarity>>(new Set())
   const [inventoryFilter, setInventoryFilter] = useState<InventoryFilter>('all')
   const [sortBy, setSortBy] = useState<SortOption>('newest')
+
+  // Álbumes filters
+  const [albumStatusFilter, setAlbumStatusFilter] = useState<'all' | 'in_progress' | 'completed'>('all')
+  const [albumSortBy, setAlbumSortBy] = useState<'pct' | 'name'>('pct')
 
   const [updatingFavorite, setUpdatingFavorite] = useState<string | null>(null)
 
@@ -116,14 +149,18 @@ export function CollectionPage() {
     setLoading(true)
     setError('')
     try {
-      const [collectionRes, albumsRes] = await Promise.all([
+      const [collectionRes, albumsRes, itemsRes, equippedRes] = await Promise.all([
         apiRequest<CollectionResponse>('/api/collection', token),
         apiRequest<{ albums: CustomAlbum[] }>('/api/collection/albums', token),
+        apiRequest<{ items: ProfileItem[] }>('/api/inventory/items', token),
+        apiRequest<{ equipped: EquippedItem[] }>('/api/inventory/equipped', token),
       ])
       setCards(collectionRes.cards)
       setByRarity(collectionRes.byRarity)
       setCatalogSeriesCounts(collectionRes.catalogSeriesCounts ?? {})
       setAlbums(albumsRes.albums)
+      setInventoryItems(itemsRes.items)
+      setEquippedItems(equippedRes.equipped)
     } catch (loadError) {
       console.error('Unable to load collection.', loadError)
       setError(loadError instanceof Error ? loadError.message : 'No se pudo cargar la colección.')
@@ -235,11 +272,12 @@ export function CollectionPage() {
       list.push(group)
       bySeries.set(series, list)
     }
-    return [...bySeries.entries()]
+    let albums = [...bySeries.entries()]
       .map(([series, groups]) => {
         const sorted = [...groups].sort((a, b) => rarityRank[a.card.rarity] - rarityRank[b.card.rarity])
         const cover = sorted.find((item) => item.card.image_url)?.card.image_url ?? null
         const catalogTotal = catalogSeriesCounts[series] ?? groups.length
+        const pct = Math.min(100, Math.round((groups.length / catalogTotal) * 100))
         return {
           series,
           groups: sorted,
@@ -247,10 +285,26 @@ export function CollectionPage() {
           totalCopies: groups.reduce((sum, item) => sum + item.count, 0),
           catalogTotal: Math.max(catalogTotal, groups.length),
           cover,
+          pct,
         }
       })
-      .sort((a, b) => a.series.localeCompare(b.series, 'es'))
-  }, [catalogSeriesCounts, groupedCards])
+
+    // Filter by completion status
+    if (albumStatusFilter === 'in_progress') {
+      albums = albums.filter((a) => a.pct > 0 && a.pct < 100)
+    } else if (albumStatusFilter === 'completed') {
+      albums = albums.filter((a) => a.pct >= 100)
+    }
+
+    // Sort
+    if (albumSortBy === 'name') {
+      albums.sort((a, b) => a.series.localeCompare(b.series, 'es'))
+    } else {
+      albums.sort((a, b) => b.pct - a.pct || a.series.localeCompare(b.series, 'es'))
+    }
+
+    return albums
+  }, [catalogSeriesCounts, groupedCards, albumStatusFilter, albumSortBy])
 
   const toggleRarityFilter = (rarity: CardRarity) => {
     setSelectedRarities((current) => {
@@ -303,6 +357,65 @@ export function CollectionPage() {
       showToast(favoriteError instanceof Error ? favoriteError.message : 'No se pudo actualizar el favorito.')
     } finally {
       setUpdatingFavorite(null)
+    }
+  }
+
+  const equipItem = async (item: ProfileItem) => {
+    setEquipping(item.id)
+    try {
+      await apiRequest<{ equipped: boolean }>('/api/inventory/equip', token, {
+        method: 'PATCH',
+        body: JSON.stringify({ item_type: item.itemType, item_id: item.id }),
+      })
+      setInventoryItems((current) =>
+        current.map((i) =>
+          i.id === item.id ? { ...i, isEquipped: true } : i,
+        ),
+      )
+      setEquippedItems((current) => {
+        const existing = current.find((e) => e.itemType === item.itemType)
+        if (existing) {
+          return current.map((e) =>
+            e.itemType === item.itemType
+              ? { ...e, itemId: item.id, name: item.name, displayText: item.displayText, imageUrl: item.imageUrl, color: item.color }
+              : e,
+          )
+        }
+        return [...current, {
+          itemType: item.itemType,
+          itemId: item.id,
+          name: item.name,
+          displayText: item.displayText,
+          imageUrl: item.imageUrl,
+          color: item.color,
+        }]
+      })
+      showToast(item.itemType === 'title' ? `Título equipado: ${item.displayText ?? item.name}` : 'Ítem equipado.')
+    } catch (equipError) {
+      console.error('Unable to equip item.', equipError)
+      showToast(equipError instanceof Error ? equipError.message : 'No se pudo equipar el ítem.')
+    } finally {
+      setEquipping(null)
+    }
+  }
+
+  const unequipItem = async (itemType: 'title' | 'avatar_frame' | 'card_frame') => {
+    setEquipping(itemType)
+    try {
+      await apiRequest<{ unequipped: boolean }>('/api/inventory/unequip', token, {
+        method: 'PATCH',
+        body: JSON.stringify({ item_type: itemType }),
+      })
+      setInventoryItems((current) =>
+        current.map((i) => (i.itemType === itemType ? { ...i, isEquipped: false } : i)),
+      )
+      setEquippedItems((current) => current.filter((e) => e.itemType !== itemType))
+      showToast('Ítem desequipado.')
+    } catch (unequipError) {
+      console.error('Unable to unequip item.', unequipError)
+      showToast(unequipError instanceof Error ? unequipError.message : 'No se pudo desequipar el ítem.')
+    } finally {
+      setEquipping(null)
     }
   }
 
@@ -428,6 +541,7 @@ export function CollectionPage() {
           { id: 'stats', label: 'Estadísticas', Icon: BarChart3 },
           { id: 'collection', label: 'Colección', Icon: Layers3 },
           { id: 'albums', label: 'Álbumes', Icon: BookOpen },
+          { id: 'inventory', label: 'Inventario', Icon: Award },
           { id: 'friends', label: 'Amigos', Icon: Users },
         ] as const).map(({ id, label, Icon }) => {
           const isActive = activeTab === id
@@ -1003,6 +1117,32 @@ export function CollectionPage() {
                       </p>
                     </div>
 
+                    <div className="mb-4 grid gap-2 sm:grid-cols-4 items-end">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[9px] font-black uppercase text-muted">Estado</span>
+                        <select
+                          className="min-h-10 w-full rounded-xl border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-white outline-none focus:border-violet-300"
+                          onChange={(event) => setAlbumStatusFilter(event.target.value as any)}
+                          value={albumStatusFilter}
+                        >
+                          <option value="all">Todos</option>
+                          <option value="in_progress">En progreso</option>
+                          <option value="completed">Completados</option>
+                        </select>
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[9px] font-black uppercase text-muted">Ordenar</span>
+                        <select
+                          className="min-h-10 w-full rounded-xl border-2 border-black bg-[#0b0d13] px-3 text-xs font-bold text-white outline-none focus:border-violet-300"
+                          onChange={(event) => setAlbumSortBy(event.target.value as any)}
+                          value={albumSortBy}
+                        >
+                          <option value="pct">% completado</option>
+                          <option value="name">Alfabético</option>
+                        </select>
+                      </label>
+                    </div>
+
                     {franchiseAlbums.length === 0 ? (
                       <p className="rounded-xl border border-dashed border-black bg-[#0b0d13] p-5 text-center text-xs text-muted">
                         Consigue tus primeras cartas para desbloquear álbumes de franquicias.
@@ -1045,6 +1185,135 @@ export function CollectionPage() {
                     )}
                   </section>
                 </>
+              )}
+            </div>
+          )}
+
+          {/* -------------------- TAB: INVENTARIO -------------------- */}
+          {activeTab === 'inventory' && (
+            <div className="grid gap-6">
+              <section className="rounded-2xl border-2 border-black bg-panel p-4 shadow-[0_4px_0_#000] sm:p-5">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-2xl font-black uppercase text-white">
+                      Inventario de ítems equipables
+                    </h2>
+                    <p className="mt-0.5 text-xs text-muted">
+                      Títulos y marcos que posees. Equipa uno por tipo para mostrarlo en tu perfil.
+                    </p>
+                  </div>
+                </div>
+
+                {inventoryItems.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-black bg-[#0b0d13] p-6 text-center text-xs text-muted">
+                    No tienes ítems equipables todavía. Los títulos se obtienen completando hitos de franquicia.
+                  </p>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {inventoryItems.map((item) => {
+                      const equipped = equippedItems.find((e) => e.itemType === item.itemType)
+                      const isEquipped = Boolean(equipped && equipped.itemId === item.id)
+                      return (
+                        <article
+                          className="group relative flex flex-col overflow-hidden rounded-2xl border-2 border-black bg-[#0e1119] shadow-[0_4px_0_#000] transition hover:border-violet-300"
+                          key={item.id}
+                        >
+                          <div className="flex items-center justify-between p-3">
+                            <div className="flex-1 min-w-0">
+                              <h3 className="truncate font-bold text-white">{item.name}</h3>
+                              <p className="text-[9px] uppercase tracking-wider text-muted">
+                                {item.itemType === 'title' ? 'Título' : item.itemType.replace('_', ' ')}
+                              </p>
+                              {item.displayText && (
+                                <p className="mt-1 text-xs font-black text-violet-200 truncate">
+                                  “{item.displayText}”
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 gap-1">
+                              {isEquipped ? (
+                                <button
+                                  className="grid h-8 w-8 place-items-center rounded-xl border-2 border-black bg-rose-950/60 px-2 text-[9px] font-black uppercase text-rose-200 hover:bg-rose-300 hover:text-ink"
+                                  disabled={equipping === item.id}
+                                  onClick={() => void unequipItem(item.itemType)}
+                                  title="Desequipar"
+                                  type="button"
+                                >
+                                  <X aria-hidden="true" className="h-3.5 w-3.5" />
+                                </button>
+                              ) : (
+                                <button
+                                  className={`grid h-8 w-8 place-items-center rounded-xl border-2 border-black px-2 text-[9px] font-black uppercase transition ${
+                                    isEquipped
+                                      ? 'bg-violet-300 text-ink'
+                                      : 'bg-[#171c2b] text-muted hover:bg-violet-300 hover:text-ink disabled:opacity-50'
+                                  }`}
+                                  disabled={equipping === item.id}
+                                  onClick={() => void equipItem(item)}
+                                  title="Equipar"
+                                  type="button"
+                                >
+                                  {equipping === item.id ? (
+                                    <LoaderCircle aria-hidden="true" className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <span className="text-[8px]">Equip</span>
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <div className="border-t-2 border-black p-3">
+                            {item.description ? (
+                              <p className="text-[10px] leading-5 text-muted">{item.description}</p>
+                            ) : (
+                              <p className="text-[10px] text-muted">Sin descripción.</p>
+                            )}
+                          </div>
+                          <footer className="border-t-2 border-black px-3 py-2 flex items-center justify-between text-[9px]">
+                            <span className={`rounded border px-1.5 py-0.5 ${isEquipped ? 'bg-emerald-900 text-emerald-200 border-emerald-500' : 'bg-[#171c2b] text-muted border-transparent'}`}>
+                              {isEquipped ? 'Equipado' : 'Disponible'}
+                            </span>
+                            <span className="text-muted">{item.acquiredVia}</span>
+                          </footer>
+                        </article>
+                      )
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Equipped items summary */}
+              {equippedItems.length > 0 && (
+                <section className="rounded-2xl border-2 border-black bg-panel p-4 shadow-[0_4px_0_#000] sm:p-5">
+                  <h3 className="mb-3 font-display text-xl font-black uppercase text-white">Equipado actualmente</h3>
+                  <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                    {equippedItems.map((item) => (
+                      <div
+                        key={`${item.itemType}-${item.itemId}`}
+                        className="rounded-xl border-2 border-black bg-[#0e1119] p-3 shadow-[0_3px_0_#000]"
+                      >
+                        <p className="text-[9px] uppercase tracking-wider text-muted mb-1">
+                          {item.itemType === 'title' ? 'Título' : item.itemType.replace('_', ' ')}
+                        </p>
+                        <div className="inline-flex items-center gap-2 rounded-lg border-2 border-black bg-[#0b0d13] px-2.5 py-1">
+                          <span
+                            className="text-xs font-bold"
+                            style={{ color: item.color }}
+                          >
+                            {item.displayText ?? item.name}
+                          </span>
+                          <button
+                            className="shrink-0 rounded-lg border-2 border-black bg-[#0b0d13] px-1.5 text-[9px] font-black uppercase text-rose-200 hover:bg-rose-300 hover:text-ink"
+                            onClick={() => void unequipItem(item.itemType)}
+                            type="button"
+                          >
+                            Quitar
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
               )}
             </div>
           )}

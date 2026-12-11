@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
-import { Bug, CalendarDays, Coins, ExternalLink, Gamepad2, Layers3, ListChecks, LoaderCircle, LockKeyhole, Pencil, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Users, X } from 'lucide-react'
+import { Bug, CalendarDays, Coins, ExternalLink, Gamepad2, Layers3, ListChecks, LoaderCircle, LockKeyhole, Medal, Pencil, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Users, X } from 'lucide-react'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
 import { useAuth } from '../../auth/useAuth'
 import { useToast } from '../../components/toast/useToast'
@@ -8,6 +8,7 @@ import { AdminBannersPanel } from './AdminBannersPanel'
 import { AdminAdventCalendarPanel } from './AdminAdventCalendarPanel'
 import { AdminEconomyPanel } from './AdminEconomyPanel'
 import { AdminMinigamesPanel } from './AdminMinigamesPanel'
+import { AdminMedalsPanel } from './AdminMedalsPanel'
 import { AdminQuestsPanel } from './AdminQuestsPanel'
 import { AdminReportsPanel } from './AdminReportsPanel'
 import { AdminUsersPanel } from './AdminUsersPanel'
@@ -400,6 +401,7 @@ export function AdminPage() {
     advent: false,
     users: false,
     reports: false,
+    medals: false,
   })
 
   // Existing catalog filters (Lumina-inspired)
@@ -1021,6 +1023,14 @@ export function AdminPage() {
           >
             <Gamepad2 aria-hidden="true" className="h-4 w-4 text-violet-200" />
             Minijuegos
+          </button>
+          <button
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-panel px-3 text-xs font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-[#181d2c]"
+            onClick={() => jumpToSection('medals', 'admin-medals')}
+            type="button"
+          >
+            <Medal aria-hidden="true" className="h-4 w-4 text-amber-200" />
+            Medallas
           </button>
           <button
             className="inline-flex min-h-10 items-center gap-2 rounded-xl border-2 border-black bg-panel px-3 text-xs font-black uppercase text-white shadow-[0_3px_0_#000] hover:bg-[#181d2c]"
@@ -1824,6 +1834,13 @@ export function AdminPage() {
           <AdminMinigamesPanel
             onToggle={() => toggleSection('minigames')}
             open={openSections.minigames}
+            token={token}
+          />
+        )}
+        {authorized === true && (
+          <AdminMedalsPanel
+            onToggle={() => toggleSection('medals')}
+            open={openSections.medals}
             token={token}
           />
         )}

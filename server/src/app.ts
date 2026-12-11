@@ -6,7 +6,9 @@ import { adventCalendarRouter } from './routes/adventCalendar.js'
 import { catalogSearchRouter } from './routes/catalogSearch.js'
 import { collectionRouter } from './routes/collection.js'
 import { homeRouter } from './routes/home.js'
+import { inventoryRouter } from './routes/inventory.js'
 import { marketRouter } from './routes/market.js'
+import { medalsRouter } from './routes/medals.js'
 import { minigamesRouter } from './routes/minigames.js'
 import { notificationsRouter } from './routes/notifications.js'
 import { profileRouter } from './routes/profile.js'
@@ -28,6 +30,8 @@ app.use('/api', adventCalendarRouter)
 app.use('/api', catalogSearchRouter)
 app.use('/api', homeRouter)
 app.use('/api', collectionRouter)
+app.use('/api', inventoryRouter)
+app.use('/api', medalsRouter)
 app.use('/api', marketRouter)
 app.use('/api', minigamesRouter)
 app.use('/api', notificationsRouter)
