@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type FocusEvent, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Gift, LoaderCircle, Search, Send, UserPlus, Users, X } from 'lucide-react'
-import type { CardRarity, TradingCardData } from '../../components/cards/TradingCard'
+import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
 import { CardSelectionModal } from '../../components/CardSelectionModal'
@@ -90,14 +90,12 @@ type ProfileSummaryModalProps = {
   open: boolean
   onClose: () => void
   summary: ProfileSummary | null
-  loading: boolean
 }
 
 function ProfileSummaryModal({
   open,
   onClose,
   summary,
-  loading,
 }: ProfileSummaryModalProps) {
   const canView = summary?.collection_count !== null
   const rarityOptions: Array<{ value: CardRarity; label: string }> = [
@@ -176,8 +174,7 @@ function ProfileSummaryModal({
               </p>
               <p className="mt-1 inline-flex items-center gap-1 text-[9px] text-muted">
                 <span
-                  className="rounded border border-black px-1.5 py-0.5 text-[8px] font-bold"
-                  className={summary?.profile_privacy === 'private' ? 'bg-rose-900 text-rose-200 border-rose-500' : summary?.profile_privacy === 'friends_only' ? 'bg-amber-900 text-amber-200 border-amber-500' : 'bg-emerald-900 text-emerald-200 border-emerald-500'}
+                  className={`rounded border px-1.5 py-0.5 text-[8px] font-bold ${summary?.profile_privacy === 'private' ? 'bg-rose-900 text-rose-200 border-rose-500' : summary?.profile_privacy === 'friends_only' ? 'bg-amber-900 text-amber-200 border-amber-500' : 'bg-emerald-900 text-emerald-200 border-emerald-500'}`}
                 >
                   {privacyLabels[summary?.profile_privacy ?? 'public']}
                 </span>
@@ -298,9 +295,7 @@ export function SocialPanel({
 
   // Profile summary modal
   const [summaryOpen, setSummaryOpen] = useState(false)
-  const [summaryUser, setSummaryUser] = useState<SocialUser | null>(null)
   const [summary, setSummary] = useState<ProfileSummary | null>(null)
-  const [loadingSummary, setLoadingSummary] = useState(false)
 
   // Card selection modals
   const [giftModalOpen, setGiftModalOpen] = useState(false)
@@ -400,9 +395,7 @@ export function SocialPanel({
   }
 
   const openProfileSummary = async (user: SocialUser) => {
-    setSummaryUser(user)
     setSummary(null)
-    setLoadingSummary(true)
     setSummaryOpen(true)
     try {
       const result = await apiRequest<{ profile: ProfileSummary }>(`/api/users/${user.id}/summary`, token)
@@ -410,8 +403,6 @@ export function SocialPanel({
     } catch (summaryError) {
       console.error('Unable to load profile summary.', summaryError)
       showToast(summaryError instanceof Error ? summaryError.message : 'No se pudo cargar el resumen del perfil.')
-    } finally {
-      setLoadingSummary(false)
     }
   }
 
@@ -621,7 +612,7 @@ export function SocialPanel({
                     onClick={(event) => {
                       event.stopPropagation()
                       void openProfileSummary(item.peer!)
-                      void selectFriend(item.peer.id)
+                      void selectFriend(item.peer!.id)
                     }}
                   >
                     {item.peer.avatar_url ? (
@@ -844,7 +835,6 @@ export function SocialPanel({
 
       {giftModalOpen && (
         <CardSelectionModal
-          token={token}
           open={giftModalOpen}
           onClose={() => setGiftModalOpen(false)}
           onSelect={(card) => {
@@ -863,7 +853,6 @@ export function SocialPanel({
 
       {tradeModalOpen && (
         <CardSelectionModal
-          token={token}
           open={tradeModalOpen}
           onClose={() => setTradeModalOpen(false)}
           onSelect={(card) => {
@@ -886,10 +875,8 @@ export function SocialPanel({
           onClose={() => {
             setSummaryOpen(false)
             setSummary(null)
-            setSummaryUser(null)
           }}
           summary={summary}
-          loading={loadingSummary}
         />
       )}
     </section>

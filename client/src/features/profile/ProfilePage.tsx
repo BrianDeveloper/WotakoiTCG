@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 import { CalendarDays, ImagePlus, Link2, LoaderCircle, Pencil, Save, Upload, UserRound, X } from 'lucide-react'
 import { useAuth } from '../../auth/useAuth'
 import { TradingCard, type CardRarity, type TradingCardData } from '../../components/cards/TradingCard'
-import { CardSelectionModal } from '../../components/CardSelectionModal'
+import { CardSelectionModal, type InventoryCard } from '../../components/CardSelectionModal'
 import { useToast } from '../../components/toast/useToast'
 import { apiRequest } from '../../lib/api'
 
@@ -302,7 +302,7 @@ export function ProfilePage() {
     }
   }
 
-  const selectTopCard = useCallback((card: { id: string; inventoryId: string }) => {
+  const selectTopCard = useCallback((card: InventoryCard) => {
     setForm((current) => ({ ...current, top_card_id: card.id }))
     setTopCardModalOpen(false)
   }, [])
@@ -704,7 +704,6 @@ export function ProfilePage() {
     
     {data && (
       <CardSelectionModal
-        token={token}
         open={topCardModalOpen}
         onClose={() => setTopCardModalOpen(false)}
         onSelect={selectTopCard}

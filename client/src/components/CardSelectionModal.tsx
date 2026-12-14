@@ -1,16 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent } from 'react'
-import { Filter, LoaderCircle, Search, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Filter, X } from 'lucide-react'
 import { TradingCard, type CardRarity, type TradingCardData } from '../components/cards/TradingCard'
-import { apiRequest } from '../lib/api'
 
-type InventoryCard = TradingCardData & {
+export type InventoryCard = TradingCardData & {
   userCardId: string
   is_untradeable: boolean
   is_favorite?: boolean
 }
 
 type CardSelectionModalProps = {
-  token: string
   open: boolean
   onClose: () => void
   onSelect: (card: InventoryCard) => void
@@ -23,7 +21,6 @@ type CardSelectionModalProps = {
 }
 
 export function CardSelectionModal({
-  token,
   open,
   onClose,
   onSelect,
@@ -37,7 +34,6 @@ export function CardSelectionModal({
   const [query, setQuery] = useState('')
   const [rarityFilter, setRarityFilter] = useState<CardRarity | 'all'>('all')
   const [seriesFilter, setSeriesFilter] = useState('all')
-  const [loading, setLoading] = useState(false)
   const [selectedCard, setSelectedCard] = useState<InventoryCard | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
 
@@ -178,12 +174,7 @@ export function CardSelectionModal({
           </div>
 
           <div className="rounded-xl border-2 border-black bg-[#0b0d13]">
-            {loading ? (
-              <div className="flex items-center justify-center py-10 text-xs font-black uppercase tracking-wider text-muted">
-                <LoaderCircle aria-hidden="true" className="h-5 w-5 animate-spin text-violet-200" />
-                Cargando cartas...
-              </div>
-            ) : filteredCards.length === 0 ? (
+            {filteredCards.length === 0 ? (
               <div className="p-8 text-center text-xs text-muted">
                 No se encontraron cartas con esos filtros.
               </div>

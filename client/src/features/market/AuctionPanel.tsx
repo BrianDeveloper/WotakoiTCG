@@ -330,7 +330,6 @@ export function AuctionPanel({ standalone = false }: { standalone?: boolean }) {
 
       {auctionModalOpen && (
         <CardSelectionModal
-          token={token}
           open={auctionModalOpen}
           onClose={() => setAuctionModalOpen(false)}
           onSelect={(card) => {
