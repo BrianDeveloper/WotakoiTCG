@@ -147,103 +147,107 @@ profileRouter.patch('/profile/me', async (c) => {
 })
 
 profileRouter.get('/users/:id/summary', requireUser, async (c) => {
-  const userIdSchema = z.string().uuid()
-  const parsed = userIdSchema.safeParse(c.req.param('id'))
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid user ID.' }, 400)
-  }
+  try {
+    const userIdSchema = z.string().uuid()
+    const parsed = userIdSchema.safeParse(c.req.param('id'))
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid user ID.' }, 400)
+    }
 
-  const viewerId = c.get('auth').id
-  const targetId = parsed.data
+    const viewerId = c.get('auth').id
+    const targetId = parsed.data
 
-  const [profile, isFriend, friendsCountResult] = await Promise.all([
-    supabaseAdmin
-      .from('profiles')
-      .select('id, handle, display_name, about_me, avatar_url, banner_url, top_card_id, profile_privacy, created_at')
-      .eq('id', targetId)
-      .maybeSingle(),
-    supabaseAdmin
-      .from('friendships')
-      .select('id', { count: 'exact', head: true })
-      .eq('status', 'accepted')
-      .or(`and(user_low.eq.${viewerId},user_high.eq.${targetId}),and(user_low.eq.${targetId},user_high.eq.${viewerId})`),
-    supabaseAdmin
-      .from('friendships')
-      .select('id', { count: 'exact', head: true })
-      .eq('status', 'accepted')
-      .or(`user_low.eq.${targetId},user_high.eq.${targetId}`),
-  ])
-
-  if (profile.error) {
-    console.error('Unable to load user summary.', profile.error)
-    return c.json({ error: 'Unable to load user profile.' }, 500)
-  }
-  if (!profile.data) {
-    return c.json({ error: 'Profile not found.' }, 404)
-  }
-
-  const p = profile.data
-  const privacy = p.profile_privacy ?? 'public'
-  const isOwner = viewerId === targetId
-  const canView = isOwner || privacy === 'public' || (privacy === 'friends_only' && Boolean(isFriend.count))
-
-  const summary: Record<string, unknown> = {
-    id: p.id,
-    handle: p.handle,
-    display_name: p.display_name,
-    avatar_url: p.avatar_url,
-    banner_url: p.banner_url,
-    profile_privacy: p.profile_privacy,
-    friends_count: friendsCountResult.count ?? 0,
-  }
-
-  if (canView) {
-    summary['about_me'] = p.about_me
-    summary['top_card_id'] = p.top_card_id
-    summary['created_at'] = p.created_at
-
-    const [collection, topCard] = await Promise.all([
+    const [profile, isFriend, friendsCountResult] = await Promise.all([
       supabaseAdmin
-        .from('user_cards')
-        .select('card:cards(id, name, series_name, rarity, image_url)')
-        .eq('user_id', targetId)
-        .order('acquired_at', { ascending: false })
-        .limit(1000),
-      p.top_card_id
-        ? supabaseAdmin
-            .from('user_cards')
-            .select('card:cards(id, name, series_name, rarity, image_url)')
-            .eq('user_id', targetId)
-            .eq('card_id', p.top_card_id)
-            .limit(1)
-            .maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
+        .from('profiles')
+        .select('id, handle, display_name, about_me, avatar_url, banner_url, top_card_id, profile_privacy, created_at')
+        .eq('id', targetId)
+        .maybeSingle(),
+      supabaseAdmin
+        .from('friendships')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'accepted')
+        .or(`and(user_low.eq.${viewerId},user_high.eq.${targetId}),and(user_low.eq.${targetId},user_high.eq.${viewerId})`),
+      supabaseAdmin
+        .from('friendships')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'accepted')
+        .or(`user_low.eq.${targetId},user_high.eq.${targetId}`),
     ])
 
-    if (!collection.error) {
-      const cards = (collection.data ?? [])
-        .map((row) => (Array.isArray(row.card) ? row.card[0] : row.card))
-        .filter(Boolean)
-      const collectionByRarity = cards.reduce<Record<string, number>>((counts, card) => {
-        counts[card.rarity] = (counts[card.rarity] ?? 0) + 1
-        return counts
-      }, {})
-      summary['collection_count'] = cards.length
-      summary['collection_by_rarity'] = collectionByRarity
+    if (profile.error) {
+      console.error('[USER SUMMARY ERROR]', profile.error)
+      return c.json({ error: 'Unable to load user profile.' }, 500)
+    }
+    if (!profile.data) {
+      return c.json({ error: 'Profile not found.' }, 404)
     }
 
-    if (!topCard.error && topCard.data) {
-      const card = Array.isArray(topCard.data.card) ? topCard.data.card[0] : topCard.data.card
-      summary['top_card'] = card ?? null
+    const p = profile.data
+    const privacy = p.profile_privacy ?? 'public'
+    const isOwner = viewerId === targetId
+    const canView = isOwner || privacy === 'public' || (privacy === 'friends_only' && Boolean(isFriend.count))
+
+    const summary: Record<string, unknown> = {
+      id: p.id,
+      handle: p.handle,
+      display_name: p.display_name,
+      avatar_url: p.avatar_url,
+      banner_url: p.banner_url,
+      profile_privacy: p.profile_privacy,
+      friends_count: friendsCountResult.count ?? 0,
+      about_me: null,
+      top_card_id: null,
+      created_at: null,
+      collection_count: null,
+      collection_by_rarity: null,
+      top_card: null,
     }
-  } else {
-    summary['about_me'] = null
-    summary['top_card_id'] = null
-    summary['created_at'] = null
-    summary['collection_count'] = null
-    summary['collection_by_rarity'] = null
-    summary['top_card'] = null
+
+    if (canView) {
+      summary['about_me'] = p.about_me
+      summary['top_card_id'] = p.top_card_id
+      summary['created_at'] = p.created_at
+
+      const [collection, topCard] = await Promise.all([
+        supabaseAdmin
+          .from('user_cards')
+          .select('card:cards(id, name, series_name, rarity, image_url)')
+          .eq('user_id', targetId)
+          .order('acquired_at', { ascending: false })
+          .limit(1000),
+        p.top_card_id
+          ? supabaseAdmin
+              .from('user_cards')
+              .select('card:cards(id, name, series_name, rarity, image_url)')
+              .eq('user_id', targetId)
+              .eq('card_id', p.top_card_id)
+              .limit(1)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ])
+
+      if (!collection.error) {
+        const cards = (collection.data ?? [])
+          .map((row) => (Array.isArray(row.card) ? row.card[0] : row.card))
+          .filter(Boolean)
+        const collectionByRarity = cards.reduce<Record<string, number>>((counts, card) => {
+          counts[card.rarity] = (counts[card.rarity] ?? 0) + 1
+          return counts
+        }, {})
+        summary['collection_count'] = cards.length
+        summary['collection_by_rarity'] = collectionByRarity
+      }
+
+      if (!topCard.error && topCard.data) {
+        const card = Array.isArray(topCard.data.card) ? topCard.data.card[0] : topCard.data.card
+        summary['top_card'] = card ?? null
+      }
+    }
+
+    return c.json({ profile: summary })
+  } catch (err) {
+    console.error('[USER SUMMARY ERROR]', err)
+    return c.json({ error: 'Unable to load user profile.' }, 500)
   }
-
-  return c.json({ profile: summary })
 })

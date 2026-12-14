@@ -70,6 +70,28 @@ button {
   background-size: 32px 32px;
 }
 
+.scroll-dark {
+  scrollbar-width: thin;
+  scrollbar-color: #2e3550 transparent;
+}
+
+.scroll-dark::-webkit-scrollbar {
+  width: 6px;
+}
+
+.scroll-dark::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scroll-dark::-webkit-scrollbar-thumb {
+  background: #2e3550;
+  border-radius: 9999px;
+}
+
+.scroll-dark::-webkit-scrollbar-thumb:hover {
+  background: #3d4668;
+}
+
 .app-shell[data-accent="cyan"] {
   --color-violet-200: #a5f3fc;
   --color-violet-300: #67e8f9;

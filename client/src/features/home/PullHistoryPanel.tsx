@@ -176,7 +176,7 @@ export function PullHistoryPanel({ refreshKey }: { refreshKey: string }) {
               Aún no tienes tiradas recientes registradas. Cuando abras un sobre en cualquier banner aparecerán aquí.
             </div>
           ) : (
-            <div className="grid gap-2.5">
+            <div className="scroll-dark grid max-h-[420px] gap-2.5 overflow-y-auto pb-1 pr-1.5 sm:max-h-[460px]">
               {entries.map((entry) => {
                 const isExpanded = expandedIds.has(entry.id)
                 const nonZeroRarities = rarityBadges.filter(
